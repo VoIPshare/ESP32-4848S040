@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.64"
+#define FW_VERSION "3.65"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -2904,28 +2904,31 @@ void start_config_server()
 
 // ==================== Messages from Home Assistant ====================
 // POST /notify {"message": "Washing machine done", "color": "green",
-// "seconds": 60} shows it on the alert banner (alerts.ino). "seconds": 0
+// "seconds": 60} queues it on the alert banner (alerts.ino). "seconds": 0
 // keeps it until tapped or cleared; "urgent": true also lights the screen at
-// night and keeps it bright (a water leak). {"clear": true} takes it down.
-// Same login as the setup page - see the README for the rest_command to put in HA.
-static char notify_text[96];
-static uint32_t notify_color = 0;
-static uint16_t notify_seconds = 60;
-static bool notify_urgent = false;
-static volatile bool notify_pending = false;
-static volatile bool notify_clear_pending = false;
-
+// night, keeps it bright and goes ahead of the others (a water leak).
+// "id": "..." replaces the waiting/showing one with that id instead of
+// queueing another; {"clear": true, "id": "..."} removes it, {"clear": true}
+// removes them all. Same login as the setup page - see the README for the
+// rest_command to put in HA.
 void handle_notify()
 {
   if (!web_auth()) return;
   JsonDocument doc;
-  if (!deserializeJson(doc, config_server.arg("plain")) && (doc["clear"] | false))
+  if (deserializeJson(doc, config_server.arg("plain")))
   {
-    notify_clear_pending = true;
-    config_server.send(200, "application/json", "{\"ok\":true}");
+    config_server.send(400, "application/json", "{\"error\":\"send JSON with a \\\"message\\\"\"}");
     return;
   }
-  if (deserializeJson(doc, config_server.arg("plain")) || !doc["message"].is<const char *>())
+  const char *id = doc["id"] | "";
+  if (doc["clear"] | false)
+  {
+    int n = alert_clear(id);
+    config_server.send(200, "application/json", String("{\"ok\":true,\"cleared\":") + n + "}");
+    return;
+  }
+  const char *msg = doc["message"] | "";
+  if (!msg[0])
   {
     config_server.send(400, "application/json", "{\"error\":\"send JSON with a \\\"message\\\"\"}");
     return;
@@ -2936,28 +2939,10 @@ void handle_notify()
   uint32_t rgb = 0x1565C0;
   for (auto &k : COLORS)
     if (!strcasecmp(c, k.name)) rgb = k.rgb;
-  data_lock();
-  strlcpy(notify_text, doc["message"] | "", sizeof(notify_text));
-  notify_color = rgb;
   int secs = doc["seconds"] | 60;
-  notify_seconds = secs <= 0 ? 0 : constrain(secs, 5, 3600);
-  notify_urgent = doc["urgent"] | false;
-  data_unlock();
-  notify_pending = true;
+  uint32_t ms = secs <= 0 ? 0 : constrain(secs, 5, 3600) * 1000UL;
+  alert_post(msg, rgb, ms, doc["urgent"] | false, id);
   config_server.send(200, "application/json", "{\"ok\":true}");
-}
-
-// loop() side.
-void notify_apply_to_ui()
-{
-  char text[sizeof(notify_text)];
-  data_lock();
-  strlcpy(text, notify_text, sizeof(text));
-  uint32_t rgb = notify_color;
-  uint16_t secs = notify_seconds;
-  bool urgent = notify_urgent;
-  data_unlock();
-  alert_show(text, lv_color_hex(rgb), secs * 1000UL, urgent);
 }
 
 // ==================== Screenshots ====================
@@ -4801,8 +4786,7 @@ void loop()
   if (vm_take_ui_refresh()) { home_vm_apply(); phone_apply_to_ui(); }
   if (ami_take_status_refresh()) phone_apply_to_ui();
   if (jf_take_ui_refresh()) { home_media_apply(); jf_apply_to_ui(); }
-  if (notify_clear_pending) { notify_clear_pending = false; notify_pending = false; alert_dismiss_cb(NULL); }
-  if (notify_pending) { notify_pending = false; notify_apply_to_ui(); }
+  alert_poll(); // a /notify (or a clear) arrived on the web thread
   if (rgb_panel_take_rebuild_request())
   {
     Serial.println("[Panel] stream out of step - rebuilding the display driver");

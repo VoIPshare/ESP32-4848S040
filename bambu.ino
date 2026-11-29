@@ -283,7 +283,7 @@ void bambu_apply_to_ui()
   {
     char msg[64];
     snprintf(msg, sizeof(msg), LV_SYMBOL_WARNING "  %s", tr(S_PRINT_FAILED));
-    alert_show(msg, lv_color_hex(0xC62828), 60000UL, false);
+    alert_show(msg, 0xC62828, 60000UL, false);
     ph_record(bambu.job_name, false);
     char text[112];
     snprintf(text, sizeof(text), "%s: %s", bambu_live_product_name[0] ? bambu_live_product_name : settings.printer_name, bambu.job_name);

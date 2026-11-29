@@ -232,20 +232,23 @@ rest_command:
     payload: >-
       {{ {"message": message | default(""), "color": color | default("blue"),
           "seconds": seconds | default(60) | int, "urgent": urgent | default(false),
-          "clear": clear | default(false)} | tojson }}
+          "clear": clear | default(false), "id": id | default("")} | tojson }}
 ```
 
 Then in an automation: `action: rest_command.dashboard_message` with `data: {message: "Washing machine done", color: green}`. Colors: red, green, orange, blue, purple. It lights up the screen (not at night) and stays until the time is up or you tap it.
 
 - `seconds: 0` keeps the message up until you tap it or Home Assistant clears it.
 - `urgent: true` also lights the screen at night, keeps it bright and blinks again every 30 s while the message is up.
-- `clear: true` (no message needed) takes the banner down.
+- `id: something` gives the message a name: sending the same `id` again updates it instead of adding another one.
+- `clear: true` with an `id` removes that message; `clear: true` alone removes all of them.
+
+Messages queue up: one shows at a time, with **+N** on the banner for those waiting, and the next one comes up when you tap it, it's cleared or its time is up. Urgent ones go first; a normal message pushed aside comes back afterwards with the time it had left. Up to 8 wait; when full, the oldest normal one is dropped.
 
 The display font has no emoji: keep them out of `message`.
 
 ### Example: water leak alarm
 
-One automation shows the leak on the display until it's dry again, next to an existing Telegram notification:
+One automation shows each wet sensor on the display until it's dry again, next to an existing Telegram notification. Each sensor uses its own `id`, so two leaks show as two messages and each one goes away when its sensor is dry:
 
 ```yaml
 alias: Water Leak Alert
@@ -276,18 +279,16 @@ actions:
               color: red
               seconds: 0
               urgent: true
+              id: "{{ trigger.entity_id }}"
           # (your telegram_bot.send_message action here)
       - conditions:
           - condition: trigger
             id: dry
-          - condition: template # only once every sensor is dry
-            value_template: >
-              {{ expand('binary_sensor.frigosmall', 'binary_sensor.lavandinocucina',
-                        'binary_sensor.salameccanica') | selectattr('state', 'eq', 'on') | list | count == 0 }}
         sequence:
           - action: rest_command.dashboard_message
             data:
               clear: true
+              id: "{{ trigger.entity_id }}"
 mode: queued
 ```
 
