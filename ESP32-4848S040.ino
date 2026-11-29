@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.67"
+#define FW_VERSION "3.68"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -35,6 +35,7 @@
 #include <PubSubClient.h>
 #include <esp32s3/rom/cache.h> // Cache_WriteBack_Addr() - see my_disp_flush()
 #include "calendar_types.h"
+#include "ha_types.h"
 #include "direct_fetch.h"
 #include "gh_update.h"
 #include "lang.h"
@@ -421,6 +422,7 @@ struct DeviceSettings
   char ha_url[96] = "";
   char ha_token[300] = "";
   char ha_entities[400] = ""; // "light.desk, switch.fan, sensor.outdoor_temperature"
+  char ha_alarms[400] = "";   // "binary_sensor.leak_kitchen, ..." - urgent banner while on (homeassistant.ino)
   uint8_t idle_return_home_min = 5; // one of IDLE_TIMEOUT_OPTIONS_MIN - see create_settings_screen()
   bool flight_alert = true; // show the Flight screen for 2 min when the flight's data changes
   bool wifi_icon_autohide = true; // Wi-Fi icon only on Home, for 20 s - see wifi_indicator_update_visibility()
@@ -1550,6 +1552,7 @@ void load_settings()
   prefs.getString("haurl", settings.ha_url, sizeof(settings.ha_url));
   prefs.getString("hatok", settings.ha_token, sizeof(settings.ha_token));
   prefs.getString("haent", settings.ha_entities, sizeof(settings.ha_entities));
+  prefs.getString("haalarm", settings.ha_alarms, sizeof(settings.ha_alarms));
   settings.idle_return_home_min = prefs.getUChar("idlemin", settings.idle_return_home_min);
   settings.flight_alert = prefs.getBool("fltalert", settings.flight_alert);
   settings.wifi_icon_autohide = prefs.getBool("wifihide", settings.wifi_icon_autohide);
@@ -1606,6 +1609,7 @@ void save_settings()
   prefs.putString("haurl", settings.ha_url);
   prefs.putString("hatok", settings.ha_token);
   prefs.putString("haent", settings.ha_entities);
+  prefs.putString("haalarm", settings.ha_alarms);
   prefs.putUChar("idlemin", settings.idle_return_home_min);
   prefs.putBool("fltalert", settings.flight_alert);
   prefs.putBool("wifihide", settings.wifi_icon_autohide);
@@ -2021,6 +2025,10 @@ void send_settings_page()
   page_text("Address", "haurl", settings.ha_url, "http://homeassistant.local:8123");
   page_secret("Long-lived access token", "hatok", settings.ha_token[0]);
   page_text("Entities (up to 8, comma separated)", "haent", settings.ha_entities, "light.desk, switch.fan, sensor.outdoor_temperature");
+  page_text("Alarm entities (up to 8, comma separated)", "haalarm", settings.ha_alarms, "binary_sensor.leak_kitchen, binary_sensor.smoke_hall");
+  page_hint(F("While an alarm entity is on (or open / detected / triggered) a red banner shows on every screen, "
+              "lights it up even at night and stays until the entity is back to normal - e.g. \"WATER LEAK: Kitchen\" "
+              "for a moisture sensor. Updates arrive live from Home Assistant."));
   page_hint(F("Token: your HA profile -&gt; Security -&gt; Long-lived access tokens. Lights, switches, fans, input "
                  "booleans, automations and scripts toggle with a tap."));
   page_section_end();
@@ -2325,6 +2333,12 @@ void handle_save_post()
     String v = config_server.arg("haent");
     v.trim();
     v.toCharArray(settings.ha_entities, sizeof(settings.ha_entities));
+  }
+  if (config_server.hasArg("haalarm"))
+  {
+    String v = config_server.arg("haalarm");
+    v.trim();
+    v.toCharArray(settings.ha_alarms, sizeof(settings.ha_alarms));
   }
   if (config_server.hasArg("pxhost")) config_server.arg("pxhost").toCharArray(settings.proxmox_host, sizeof(settings.proxmox_host));
   if (config_server.hasArg("pxtok")) config_server.arg("pxtok").toCharArray(settings.proxmox_token_id, sizeof(settings.proxmox_token_id));

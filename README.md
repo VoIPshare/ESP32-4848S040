@@ -19,7 +19,7 @@ More in the [Gallery](#gallery).
 | Stocks (up to 7) | Yahoo Finance | ticker symbols | every 10 min |
 | MakerWorld stats | Bambu's MakerWorld API | MakerWorld user ID | every hour |
 | Packages (up to 5) | [PKGE](https://business.pkge.net) | PKGE API key | every 2 hours |
-| Home Assistant (up to 8 entities, tap to toggle) | [Home Assistant](https://www.home-assistant.io/) REST API | address, long-lived token, entity IDs | every 10 s while showing, 5 min otherwise |
+| Home Assistant (up to 8 entities, tap to toggle; up to 8 alarm entities, e.g. water leak sensors) | [Home Assistant](https://www.home-assistant.io/) WebSocket API (REST as a fallback) | address, long-lived token, entity IDs | live (pushed by HA); while not connected: every 10 s while showing, 5 min otherwise, alarms every 30 s |
 | Flight on the Home strip (optional live status) | calendar titles, [AeroDataBox](https://rapid.aerodatabox.com) via RapidAPI | RapidAPI key (optional) | every 30 min on the day, 10 min around departure/landing |
 | Caller ID on Home while it rings and 30 s after, in place of humidity / wind / UV; new voicemails (envelope with the count on every screen; who left the last one on the Phone screen) | [Asterisk](https://www.asterisk.org/) Manager Interface (AMI, TCP 5038) | manager host, AMI user/secret, extensions (optional) | live (`DialBegin`, `MessageWaiting` events) |
 | Jellyfin now playing on Home, alternating with humidity / wind / UV every 20 s | [Jellyfin](https://jellyfin.org/) `/Sessions` API | address, API key | every 20 s |
@@ -197,7 +197,7 @@ Passwords and keys are never sent back to the browser: a saved one shows as *sav
 | **MakerWorld user ID** | The number in your profile's `/design-service/published/<number>/design` address. |
 | **PKGE API key** | From business.pkge.net → Company profile → API key. Add tracking numbers in the PKGE dashboard. |
 | **AeroDataBox API key** | Optional. Free key: rapidapi.com → AeroDataBox → Basic plan. |
-| **Home Assistant** | Address (`http://homeassistant.local:8123`), a long-lived access token (your HA profile → Security), and up to 8 entity IDs, comma separated: `light.desk, switch.fan, sensor.outdoor_temperature`. |
+| **Home Assistant** | Address (`http://homeassistant.local:8123`), a long-lived access token (your HA profile → Security), and up to 8 entity IDs, comma separated: `light.desk, switch.fan, sensor.outdoor_temperature`. **Alarm entities** (up to 8, e.g. `binary_sensor.leak_kitchen`): while one is on (or open / detected / triggered) a red urgent banner shows, "WATER LEAK: Kitchen" for a moisture sensor, and it clears once the entity is back to normal - no automation needed in HA. The status line shows **live** while the websocket to HA is up. |
 | **Proxmox cluster** | Host as `ip:port` (8006), API token ID (`user@realm!name`) and secret. A read-only PVEAuditor token is enough. |
 | **Asterisk caller ID** | Manager host (`192.168.1.10` or `192.168.1.10:5038`), AMI user and secret, and optionally the extensions to watch (`101, 102` or `PJSIP/101`; empty = every call). Their mailboxes are watched too, in any context (write `101@office` for just that one). Dial context: where call back dials (`from-internal` on FreePBX). In `/etc/asterisk/manager.conf` the user needs `read = call` and `write = reporting,originate` (voicemail counts via `VoicemailUsersList`, and call back), plus `deny`/`permit` for your LAN. |
 | **Jellyfin** | Address (`http://192.168.1.20:8096`) and an API key (Dashboard → API Keys). **Pop-ups on the TV**: an incoming call (with Asterisk set up), a print starting, finishing or failing, and printer problems show as a message on the Jellyfin apps used in the last 15 minutes; one switch per Jellyfin device turns them off there (a device is listed once the dashboard has seen it). |
@@ -219,7 +219,7 @@ It needs the setup login, unless **Allow screenshots without login** is on (setu
 
 ## Messages from Home Assistant
 
-Anything in Home Assistant can show a message on the alert banner. Add this to `configuration.yaml` (password: the setup password from Settings):
+Anything in Home Assistant can show a message on the alert banner. (For sensors that should raise an alarm while they're on, **Alarm entities** on the setup page does it without any of this.) Add this to `configuration.yaml` (password: the setup password from Settings):
 
 ```yaml
 rest_command:
@@ -435,7 +435,8 @@ Data sources (all called directly by the ESP32):
 - [PKGE](https://business.pkge.net/) - package tracking (API key)
 - [AeroDataBox on RapidAPI](https://rapidapi.com/aedbx-aedbx/api/aerodatabox) - live flight status (optional API key)
 - [Proxmox VE API](https://pve.proxmox.com/pve-docs/api-viewer/) - cluster status (API token)
-- [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) - entity states and toggles (long-lived token)
+- [Home Assistant WebSocket API](https://developers.home-assistant.io/docs/api/websocket/) - live entity states (`subscribe_entities`) and toggles
+- [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) - the fallback while the websocket isn't connected (long-lived token)
 - Bambu Lab printer - local MQTT over TLS in LAN mode ([OpenBambuAPI](https://github.com/Doridian/OpenBambuAPI) documents the messages)
 - NTP (`pool.ntp.org`) - clock
 
