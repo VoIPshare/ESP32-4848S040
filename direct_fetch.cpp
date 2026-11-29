@@ -286,7 +286,8 @@ bool df_fetch_stocks(const char *symbols, DfQuote *out, int max, int *count, int
       q.prev_close = m["chartPreviousClose"] | (m["previousClose"] | 0.0f);
       // Today's 15-minute closes for the sparkline (gaps come as null).
       q.spark_n = 0;
-      for (JsonVariant c : doc["chart"]["result"][0]["indicators"]["quote"][0]["close"].as<JsonArray>())
+      JsonArray closes = doc["chart"]["result"][0]["indicators"]["quote"][0]["close"];
+      for (JsonVariant c : closes)
         if (!c.isNull() && q.spark_n < STOCK_SPARK_MAX) q.spark[q.spark_n++] = c.as<float>();
       Serial.printf("[Stocks] %s %.2f (prev %.2f)\n", q.symbol, q.price, q.prev_close);
     }

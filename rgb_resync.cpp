@@ -87,7 +87,7 @@ static volatile uint32_t diag_flash_writes = 0;
 void rgb_panel_after_flash_write(Arduino_ESP32RGBPanel *panel)
 {
   diag_flash_write_us = esp_timer_get_time();
-  diag_flash_writes++;
+  diag_flash_writes = diag_flash_writes + 1;
   rgb_panel_resync(panel);
 }
 static bool rgb_panel_flash_write_recent()
@@ -139,11 +139,11 @@ void rgb_panel_resync_if_needed(Arduino_ESP32RGBPanel *panel, uint8_t checks_nee
   if (after_flash || !diag_last_rebuild_us || now - diag_last_rebuild_us > REBUILD_MIN_GAP_US)
   {
     diag_last_rebuild_us = now;
-    diag_auto_rebuilds++;
+    diag_auto_rebuilds = diag_auto_rebuilds + 1;
     diag_rebuild_wanted = true;
     return;
   }
-  diag_auto_restarts++;
+  diag_auto_restarts = diag_auto_restarts + 1;
   diag_last_restart_us = now;
   rgb_panel_resync(panel);
 }
@@ -200,7 +200,7 @@ void rgb_panel_signal_pause(int pclk_gpio, uint32_t ms)
 
 static bool IRAM_ATTR diag_on_vsync(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t *, void *)
 {
-  diag_vsync++;
+  diag_vsync = diag_vsync + 1;
   int64_t now = esp_timer_get_time();
   if (diag_fb_done_us)
   {
@@ -210,7 +210,7 @@ static bool IRAM_ATTR diag_on_vsync(esp_lcd_panel_handle_t, const esp_lcd_rgb_pa
     if (now > diag_ref_start_us && now < diag_ref_end_us)
     {
       diag_ref_gap_us = (diag_ref_gap_us * diag_ref_samples + gap) / (diag_ref_samples + 1);
-      diag_ref_samples++;
+      diag_ref_samples = diag_ref_samples + 1;
     }
   }
   return false;
@@ -218,7 +218,7 @@ static bool IRAM_ATTR diag_on_vsync(esp_lcd_panel_handle_t, const esp_lcd_rgb_pa
 
 static bool IRAM_ATTR diag_on_fb_done(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t *, void *)
 {
-  diag_fb_done++;
+  diag_fb_done = diag_fb_done + 1;
   diag_fb_done_us = esp_timer_get_time();
   return false;
 }

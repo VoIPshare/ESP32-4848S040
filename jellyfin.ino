@@ -129,7 +129,7 @@ void jf_notify(const char *header, const char *text)
   {
     strlcpy(jf_msg_q[jf_msg_count].header, header, sizeof(jf_msg_q[0].header));
     strlcpy(jf_msg_q[jf_msg_count].text, text, sizeof(jf_msg_q[0].text));
-    jf_msg_count++;
+    jf_msg_count = jf_msg_count + 1;
   }
   data_unlock();
 }
@@ -424,7 +424,7 @@ static lv_obj_t *jf_ctrl_btn(lv_obj_t *parent, const char *sym, int user)
   lv_obj_set_size(btn, 84, 40);
   lv_obj_set_style_radius(btn, 12, LV_PART_MAIN);
   lv_obj_set_style_bg_color(btn, lv_color_hex(0x34424F), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(btn, lv_color_hex(0x46596A), LV_PART_MAIN | LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(0x46596A), (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
   lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
   lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);

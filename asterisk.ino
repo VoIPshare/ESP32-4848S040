@@ -83,7 +83,7 @@ static int vm_box_count = 0;
 static int vm_new_total = 0, vm_old_total = 0;
 enum { VM_UNKNOWN, VM_KNOWN, VM_REFUSED };
 static uint8_t vm_counts = VM_UNKNOWN;
-static char vm_note[80] = ""; // why the counts are unknown
+static char vm_note[112] = ""; // why the counts are unknown
 static uint32_t ami_last_vm_poll_ms = 0;
 static char vm_last_number[32] = "", vm_last_name[48] = "";
 static time_t vm_last_time = 0;
@@ -216,7 +216,7 @@ static bool ami_mailbox_watched(const char *box)
 {
   const char *p = settings.ami_ext;
   if (!*p) return true;
-  char ext[48], mb[48];
+  char ext[48], mb[56]; // mb: ext + "@default"
   while (ami_next_ext(p, ext, sizeof(ext)))
   {
     ami_ext_mailbox(ext, mb, sizeof(mb));
@@ -348,7 +348,7 @@ static void ami_response_done()
     {
       ami_logged_in = true;
       Serial.println("[AMI] logged in");
-      char msg[64];
+      char msg[112];
       snprintf(msg, sizeof(msg), "Connected to %s", settings.ami_host);
       ami_set_status(AMI_ST_ONLINE, msg);
       ami_ask_mailboxes();
@@ -356,7 +356,7 @@ static void ami_response_done()
     else
     {
       Serial.printf("[AMI] login refused: %s\n", ami_ev.message);
-      char msg[64];
+      char msg[112];
       snprintf(msg, sizeof(msg), "Login refused: %s", ami_ev.message);
       ami_set_status(AMI_ST_REFUSED, msg);
       ami.stop();
@@ -382,7 +382,7 @@ static void ami_response_done()
   }
   else if (!strcmp(ami_ev.action_id, "cb"))
   {
-    char msg[64];
+    char msg[112];
     if (ok) snprintf(msg, sizeof(msg), "Calling back - pick up your phone");
     else snprintf(msg, sizeof(msg), "Call back failed: %s", ami_ev.message); // write = originate?
     Serial.printf("[AMI] %s\n", msg);
@@ -464,7 +464,7 @@ static void ami_connect()
   if (!ami.connect(host, port, 3000))
   {
     Serial.printf("[AMI] can't reach %s:%u\n", host, port);
-    char msg[64];
+    char msg[112];
     snprintf(msg, sizeof(msg), "Can't reach %s:%u - is AMI enabled?", host, port);
     ami_set_status(AMI_ST_UNREACHABLE, msg);
     return;
@@ -488,7 +488,7 @@ static void ami_call_back(int i)
   ami.printf("Action: Originate\r\nActionID: cb\r\nChannel: Local/%s@%s\r\nContext: %s\r\nExten: %s\r\nPriority: 1\r\n"
              "CallerID: \"Call back\" <%s>\r\nTimeout: 30000\r\nAsync: true\r\n\r\n",
              ext, ctx, ctx, number, number);
-  char msg[64];
+  char msg[112];
   snprintf(msg, sizeof(msg), "Ringing %s to call %s...", ext, number);
   ami_set_note(msg);
 }
@@ -769,7 +769,7 @@ lv_obj_t *create_phone_screen()
     lv_obj_align(btn, LV_ALIGN_RIGHT_MID, -4, 0);
     lv_obj_set_style_radius(btn, 8, LV_PART_MAIN);
     lv_obj_set_style_bg_color(btn, lv_color_hex(0x1B3A20), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x2E5E35), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0x2E5E35), (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);

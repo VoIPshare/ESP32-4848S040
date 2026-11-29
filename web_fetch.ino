@@ -62,7 +62,7 @@ void fetch_stocks()
     StockQuote &s = stocks[i];
     if (i < n)
     {
-      snprintf(s.symbol, sizeof(s.symbol), "%s", quotes[i].symbol);
+      strlcpy(s.symbol, quotes[i].symbol, sizeof(s.symbol));
       s.price = quotes[i].price;
       s.change_pct = quotes[i].prev_close != 0 ? (quotes[i].price - quotes[i].prev_close) / quotes[i].prev_close * 100.0f : 0.0f;
       s.valid = quotes[i].price > 0;

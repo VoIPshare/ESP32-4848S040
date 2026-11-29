@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.65"
+#define FW_VERSION "3.66"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -49,8 +49,8 @@
 #define DEBUG_PRINTF(...) Serial.printf(__VA_ARGS__)
 #define DEBUG_PRINTLN(...) Serial.println(__VA_ARGS__)
 #else
-#define DEBUG_PRINTF(...)
-#define DEBUG_PRINTLN(...)
+#define DEBUG_PRINTF(...) do { if (0) Serial.printf(__VA_ARGS__); } while (0)
+#define DEBUG_PRINTLN(...) do { if (0) Serial.println(__VA_ARGS__); } while (0)
 #endif
 
 // Hand-drawn weather icon: one shared composite built in create_home_screen(),
@@ -935,7 +935,7 @@ lv_obj_t *make_shortcut_btn(lv_obj_t *parent, const lv_img_dsc_t *icon, lv_color
   lv_obj_set_size(btn, size, size);
   lv_obj_set_style_radius(btn, 12, LV_PART_MAIN);
   lv_obj_set_style_bg_color(btn, lv_color_hex(0x232D38), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(btn, lv_color_hex(0x34424F), LV_PART_MAIN | LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(0x34424F), (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
   lv_obj_set_style_border_color(btn, COLOR_PRIMARY, LV_PART_MAIN);
   lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
@@ -1565,7 +1565,7 @@ void load_settings()
   settings.update_mode = prefs.getUChar("updmode", settings.update_mode);
   settings.lang = prefs.getUChar("lang", settings.lang);
   settings.shot_open = prefs.getBool("shotopen", settings.shot_open);
-  ui_lang = settings.lang < LANG_COUNT ? settings.lang : LANG_EN;
+  ui_lang = settings.lang < LANG_COUNT ? settings.lang : (uint8_t)LANG_EN;
   prefs.getString("updskip", settings.update_skip, sizeof(settings.update_skip));
   settings.home_shortcuts = prefs.getUChar("shortcuts", settings.home_shortcuts);
   prefs.getString("pxhost", settings.proxmox_host, sizeof(settings.proxmox_host));
@@ -3152,9 +3152,9 @@ void set_ap_enabled(bool on)
     // Redirect all DNS queries from AP clients to our own IP, regardless of
     // hostname - the other half of the captive-portal trick (start_config_server()).
     dns_server.start(53, "*", WiFi.softAPIP());
-    Serial.printf("AP %s - SSID: %s  IP: %s  free heap: %u\n",
+    Serial.printf("AP %s - SSID: %s  IP: %s  free heap: %lu\n",
                    ok ? "started" : "FAILED TO START",
-                   AP_SSID, WiFi.softAPIP().toString().c_str(), ESP.getFreeHeap());
+                   AP_SSID, WiFi.softAPIP().toString().c_str(), (unsigned long)ESP.getFreeHeap());
   }
   else
   {
@@ -3402,7 +3402,7 @@ static void fmt_duration(char *out, size_t len, uint32_t ms)
 void settings_info_update()
 {
   if (!settings_info_lab) return;
-  char fw[48];
+  char fw[64];
   switch (gh_state)
   {
     case GH_CHECKING: snprintf(fw, sizeof(fw), "v" FW_VERSION " - checking..."); break;
@@ -3982,7 +3982,7 @@ lv_obj_t *create_settings_screen()
   lv_obj_align(ap_title, LV_ALIGN_TOP_LEFT, 0, 0);
 
   ap_switch = lv_switch_create(ap_row);
-  lv_obj_set_style_bg_color(ap_switch, COLOR_PRIMARY, LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(ap_switch, COLOR_PRIMARY, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
   lv_obj_align(ap_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
   lv_obj_add_event_cb(ap_switch, ap_switch_toggled_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
@@ -4010,7 +4010,7 @@ lv_obj_t *create_settings_screen()
   lv_obj_set_width(abos_title, 340);
 
   auto_bambu_switch = lv_switch_create(abos_row);
-  lv_obj_set_style_bg_color(auto_bambu_switch, COLOR_PRIMARY, LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(auto_bambu_switch, COLOR_PRIMARY, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
   lv_obj_align(auto_bambu_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
   if (settings.auto_show_bambu_on_start) lv_obj_add_state(auto_bambu_switch, LV_STATE_CHECKED);
   lv_obj_add_event_cb(auto_bambu_switch, auto_bambu_switch_toggled_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -4033,7 +4033,7 @@ lv_obj_t *create_settings_screen()
   lv_obj_set_width(falert_title, 340);
 
   flight_alert_switch = lv_switch_create(falert_row);
-  lv_obj_set_style_bg_color(flight_alert_switch, COLOR_PRIMARY, LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(flight_alert_switch, COLOR_PRIMARY, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
   lv_obj_align(flight_alert_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
   if (settings.flight_alert) lv_obj_add_state(flight_alert_switch, LV_STATE_CHECKED);
   lv_obj_add_event_cb(flight_alert_switch, flight_alert_switch_toggled_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -4056,7 +4056,7 @@ lv_obj_t *create_settings_screen()
   lv_obj_set_width(wifi_title, 340);
 
   wifi_autohide_switch = lv_switch_create(wifi_row);
-  lv_obj_set_style_bg_color(wifi_autohide_switch, COLOR_PRIMARY, LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(wifi_autohide_switch, COLOR_PRIMARY, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
   lv_obj_align(wifi_autohide_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
   if (settings.wifi_icon_autohide) lv_obj_add_state(wifi_autohide_switch, LV_STATE_CHECKED);
   lv_obj_add_event_cb(wifi_autohide_switch, wifi_autohide_switch_toggled_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -4448,8 +4448,8 @@ void network_task(void *param)
       // GETs fail with -1 (connection refused/handshake never completed)
       // right when free/largest_block print low here, that's heap
       // exhaustion, not a Proxmox/Bambu/script config problem.
-      Serial.printf("[Heap] free=%u  largest_block=%u  min_free_ever=%u\n",
-                     ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap());
+      Serial.printf("[Heap] free=%lu  largest_block=%lu  min_free_ever=%lu\n",
+                     (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)ESP.getMinFreeHeap());
       fetch_weather();
       proxmox_fetch();
       direct_fetch_all();

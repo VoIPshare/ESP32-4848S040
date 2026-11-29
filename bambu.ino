@@ -23,9 +23,9 @@
 #define BAMBU_PRINTLN(...) Serial.println(__VA_ARGS__)
 #define BAMBU_PRINTF(...) Serial.printf(__VA_ARGS__)
 #else
-#define BAMBU_PRINT(...)
-#define BAMBU_PRINTLN(...)
-#define BAMBU_PRINTF(...)
+#define BAMBU_PRINT(...) do { if (0) Serial.print(__VA_ARGS__); } while (0)
+#define BAMBU_PRINTLN(...) do { if (0) Serial.println(__VA_ARGS__); } while (0)
+#define BAMBU_PRINTF(...) do { if (0) Serial.printf(__VA_ARGS__); } while (0)
 #endif
 
 #define BAMBU_MAX_AMS 4
@@ -159,7 +159,7 @@ const char *hms_ams_runout_meaning(const char *code)
   int slot_idx = (int)strtol(slot_hex, NULL, 16);
   if (ams_idx < 0 || ams_idx > 3 || slot_idx < 0 || slot_idx > 3) return NULL;
 
-  static char buf[64];
+  static char buf[80]; // the 64 it had cut the final "." off
   snprintf(buf, sizeof(buf), "AMS %c Slot %d filament has run out. Please insert a new filament.",
            (char)('A' + ams_idx), slot_idx + 1);
   return buf;
@@ -475,7 +475,7 @@ void bambu_apply_to_ui()
   else
   {
     int f[3] = {fan_percent(bambu.cooling_fan_speed), fan_percent(bambu.big_fan1_speed), fan_percent(bambu.big_fan2_speed)};
-    char v[3][8];
+    char v[3][12];
     for (int i = 0; i < 3; i++)
       if (f[i] < 0) strcpy(v[i], "--");
       else snprintf(v[i], sizeof(v[i]), "%d%%", f[i]);

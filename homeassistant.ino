@@ -101,7 +101,7 @@ static void ha_fetch_all()
   for (int i = 0; i < n; i++)
   {
     char path[80];
-    snprintf(path, sizeof(path), "/api/states/%s", ha[i].id);
+    snprintf(path, sizeof(path), "/api/states/%.47s", ha[i].id);
     String body;
     int code = ha_request(path, NULL, &body);
     JsonDocument doc;

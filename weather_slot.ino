@@ -100,7 +100,7 @@ void build_home_slot_cards(lv_obj_t *parent)
   lv_obj_align(home_media_btn, LV_ALIGN_RIGHT_MID, -10, -3);
   lv_obj_set_style_radius(home_media_btn, 12, LV_PART_MAIN);
   lv_obj_set_style_bg_color(home_media_btn, lv_color_hex(0x34424F), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(home_media_btn, lv_color_hex(0x46596A), LV_PART_MAIN | LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(home_media_btn, lv_color_hex(0x46596A), (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
   lv_obj_set_style_border_width(home_media_btn, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_all(home_media_btn, 0, LV_PART_MAIN);
   lv_obj_clear_flag(home_media_btn, LV_OBJ_FLAG_SCROLLABLE);
