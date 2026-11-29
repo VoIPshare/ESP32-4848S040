@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.63"
+#define FW_VERSION "3.64"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -673,6 +673,7 @@ bool night_now()
 bool night_dim_active()
 {
   if (settings.pin_keeps_awake && screen_pinned) return false;
+  if (alert_urgent_showing()) return false; // e.g. a water leak: stay lit until it's handled
   return night_now() && millis() - last_activity_ms > NIGHT_DIM_IDLE_MS;
 }
 
@@ -2903,17 +2904,27 @@ void start_config_server()
 
 // ==================== Messages from Home Assistant ====================
 // POST /notify {"message": "Washing machine done", "color": "green",
-// "seconds": 60} shows it on the alert banner (alerts.ino). Same login as
-// the setup page - see the README for the rest_command to put in HA.
+// "seconds": 60} shows it on the alert banner (alerts.ino). "seconds": 0
+// keeps it until tapped or cleared; "urgent": true also lights the screen at
+// night and keeps it bright (a water leak). {"clear": true} takes it down.
+// Same login as the setup page - see the README for the rest_command to put in HA.
 static char notify_text[96];
 static uint32_t notify_color = 0;
 static uint16_t notify_seconds = 60;
+static bool notify_urgent = false;
 static volatile bool notify_pending = false;
+static volatile bool notify_clear_pending = false;
 
 void handle_notify()
 {
   if (!web_auth()) return;
   JsonDocument doc;
+  if (!deserializeJson(doc, config_server.arg("plain")) && (doc["clear"] | false))
+  {
+    notify_clear_pending = true;
+    config_server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
   if (deserializeJson(doc, config_server.arg("plain")) || !doc["message"].is<const char *>())
   {
     config_server.send(400, "application/json", "{\"error\":\"send JSON with a \\\"message\\\"\"}");
@@ -2928,7 +2939,9 @@ void handle_notify()
   data_lock();
   strlcpy(notify_text, doc["message"] | "", sizeof(notify_text));
   notify_color = rgb;
-  notify_seconds = constrain(doc["seconds"] | 60, 5, 3600);
+  int secs = doc["seconds"] | 60;
+  notify_seconds = secs <= 0 ? 0 : constrain(secs, 5, 3600);
+  notify_urgent = doc["urgent"] | false;
   data_unlock();
   notify_pending = true;
   config_server.send(200, "application/json", "{\"ok\":true}");
@@ -2942,8 +2955,9 @@ void notify_apply_to_ui()
   strlcpy(text, notify_text, sizeof(text));
   uint32_t rgb = notify_color;
   uint16_t secs = notify_seconds;
+  bool urgent = notify_urgent;
   data_unlock();
-  alert_show(text, lv_color_hex(rgb), secs * 1000UL);
+  alert_show(text, lv_color_hex(rgb), secs * 1000UL, urgent);
 }
 
 // ==================== Screenshots ====================
@@ -4787,6 +4801,7 @@ void loop()
   if (vm_take_ui_refresh()) { home_vm_apply(); phone_apply_to_ui(); }
   if (ami_take_status_refresh()) phone_apply_to_ui();
   if (jf_take_ui_refresh()) { home_media_apply(); jf_apply_to_ui(); }
+  if (notify_clear_pending) { notify_clear_pending = false; notify_pending = false; alert_dismiss_cb(NULL); }
   if (notify_pending) { notify_pending = false; notify_apply_to_ui(); }
   if (rgb_panel_take_rebuild_request())
   {

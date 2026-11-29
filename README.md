@@ -229,10 +229,67 @@ rest_command:
     username: admin
     password: !secret dashboard_password
     content_type: application/json
-    payload: '{"message": "{{ message }}", "color": "{{ color | default(''blue'') }}", "seconds": {{ seconds | default(60) }}}'
+    payload: >-
+      {{ {"message": message | default(""), "color": color | default("blue"),
+          "seconds": seconds | default(60) | int, "urgent": urgent | default(false),
+          "clear": clear | default(false)} | tojson }}
 ```
 
 Then in an automation: `action: rest_command.dashboard_message` with `data: {message: "Washing machine done", color: green}`. Colors: red, green, orange, blue, purple. It lights up the screen (not at night) and stays until the time is up or you tap it.
+
+- `seconds: 0` keeps the message up until you tap it or Home Assistant clears it.
+- `urgent: true` also lights the screen at night, keeps it bright and blinks again every 30 s while the message is up.
+- `clear: true` (no message needed) takes the banner down.
+
+The display font has no emoji: keep them out of `message`.
+
+### Example: water leak alarm
+
+One automation shows the leak on the display until it's dry again, next to an existing Telegram notification:
+
+```yaml
+alias: Water Leak Alert
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.frigosmall
+      - binary_sensor.lavandinocucina
+      - binary_sensor.salameccanica
+    to: "on"
+    id: leak
+  - trigger: state
+    entity_id:
+      - binary_sensor.frigosmall
+      - binary_sensor.lavandinocucina
+      - binary_sensor.salameccanica
+    to: "off"
+    id: dry
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: leak
+        sequence:
+          - action: rest_command.dashboard_message
+            data:
+              message: "WATER LEAK: {{ trigger.to_state.name }}"
+              color: red
+              seconds: 0
+              urgent: true
+          # (your telegram_bot.send_message action here)
+      - conditions:
+          - condition: trigger
+            id: dry
+          - condition: template # only once every sensor is dry
+            value_template: >
+              {{ expand('binary_sensor.frigosmall', 'binary_sensor.lavandinocucina',
+                        'binary_sensor.salameccanica') | selectattr('state', 'eq', 'on') | list | count == 0 }}
+        sequence:
+          - action: rest_command.dashboard_message
+            data:
+              clear: true
+mode: queued
+```
 
 ## Firmware updates
 
