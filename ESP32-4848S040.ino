@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.62"
+#define FW_VERSION "3.63"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -1935,9 +1935,8 @@ void send_settings_page()
     pg(F("</div>"));
     page_text("Night brightness (%, 0 = screen off)", "nlevel", String(settings.night_level), "", "number", "min='0' max='100'");
     page_switch("Big clock instead of the dashboard while dimmed", "nclock", settings.night_clock);
-    page_switch("A pinned screen stays on at night", "pinawake", settings.pin_keeps_awake);
     page_hint(F("At night the screen dims after 30 s without a touch; a touch brings it back. "
-                "With \"A pinned screen stays on\", a pinned screen keeps its normal brightness until the pin comes off."));
+                "With \"Keep it bright at night while pinned\" (below), a pinned screen keeps its normal brightness until the pin comes off."));
     pg(F("<label>Pin a screen</label><div class='row'><select id='pinscr'>"));
     for (int i = 0; i < SCREEN_COUNT; i++)
     {
@@ -1945,13 +1944,17 @@ void send_settings_page()
       bool sel = screen_pinned ? i == current_screen : i == 1;
       pg(String("<option value='") + PIN_SCREEN_KEYS[i] + "'" + (sel ? " selected" : "") + ">" + PIN_SCREEN_NAMES[i] + "</option>");
     }
-    pg(F("</select><button class='btn pri' type='button' onclick=\"fetch('/pin?screen='+document.getElementById('pinscr').value)"
+    pg(String("</select></div><label class='sw'>Keep it bright at night while pinned<input type='checkbox' id='pinawk'") +
+       (settings.pin_keeps_awake ? " checked" : "") + "></label><div class='row'>");
+    pg(F("<button class='btn pri' type='button' onclick=\"fetch('/pin?screen='+document.getElementById('pinscr').value"
+         "+'&awake='+(document.getElementById('pinawk').checked?1:0))"
          ".then(r=>r.text()).then(alert)\">Pin</button>"
          "<button class='btn' type='button' onclick=\"fetch('/pin?off').then(r=>r.text()).then(alert)\">Unpin</button></div>"));
     pg(String("<p class='hint'>") + (screen_pinned ? String("Pinned now: ") + PIN_SCREEN_NAMES[current_screen < SCREEN_COUNT ? current_screen : 0]
                                                    : String("Nothing pinned now.")) +
+       (settings.night_dim ? (settings.pin_keeps_awake ? " Night dimming: off while pinned." : " Night dimming: still applies while pinned.") : "") +
        " Shows that screen on the display and keeps it there, like holding the top-left corner 3 s. "
-       "Also as a link: /pin?screen=bambu or /pin?off.</p>");
+       "Also as a link: /pin?screen=bambu&amp;awake=1 (awake=1 keeps it bright at night) or /pin?off.</p>");
     page_section_end();
   }
 
@@ -2250,7 +2253,7 @@ void handle_save_post()
   {
     settings.night_dim = config_server.hasArg("ndim");
     settings.night_clock = config_server.hasArg("nclock");
-    settings.pin_keeps_awake = config_server.hasArg("pinawake");
+    // pin_keeps_awake isn't in the form: the Pin button's checkbox saves it via /pin?awake=.
   }
   // Night schedule: "HH:MM" (a bare hour still works).
   struct { const char *arg; uint8_t *h, *m; } times[] = {{"nstart", &settings.night_start, &settings.night_start_min},
@@ -2702,6 +2705,23 @@ void handle_pin()
     config_server.send(200, "text/plain", "Unpinned.");
     return;
   }
+  // &awake=1/0: the "Keep it bright at night while pinned" setting, saved
+  // right away (it applies live - no restart needed, unlike the form Save).
+  if (config_server.hasArg("awake"))
+  {
+    bool awake = config_server.arg("awake") == "1";
+    if (awake != settings.pin_keeps_awake)
+    {
+      settings.pin_keeps_awake = awake;
+      save_settings();
+    }
+    if (!config_server.hasArg("screen"))
+    {
+      config_server.send(200, "text/plain", awake ? "Saved: a pinned screen stays bright at night."
+                                                  : "Saved: night dimming applies to a pinned screen.");
+      return;
+    }
+  }
   String want = config_server.arg("screen");
   for (int i = 0; i < SCREEN_COUNT; i++)
   {
@@ -2712,7 +2732,11 @@ void handle_pin()
       return;
     }
     pin_web_req = i;
-    config_server.send(200, "text/plain", String("Pinned: ") + PIN_SCREEN_NAMES[i]);
+    String msg = String("Pinned: ") + PIN_SCREEN_NAMES[i];
+    if (settings.night_dim)
+      msg += settings.pin_keeps_awake ? "\nNight dimming is off while it's pinned."
+                                      : "\nNight dimming still applies - tick \"Keep it bright at night while pinned\" to keep it bright.";
+    config_server.send(200, "text/plain", msg);
     return;
   }
   String list;
