@@ -244,6 +244,8 @@ Then in an automation: `action: rest_command.dashboard_message` with `data: {mes
 
 Messages queue up: one shows at a time, with **+N** on the banner for those waiting, and the next one comes up when you tap it, it's cleared or its time is up. Urgent ones go first; a normal message pushed aside comes back afterwards with the time it had left. Up to 8 wait; when full, the oldest normal one is dropped.
 
+The setup page's **Messages** section lists the last 10 banners (from Home Assistant, packages and the printer) with when each came and how it ended: tapped, cleared, timed out or still showing.
+
 The display font has no emoji: keep them out of `message`.
 
 ### Example: water leak alarm

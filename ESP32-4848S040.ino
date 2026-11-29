@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.66"
+#define FW_VERSION "3.67"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -1719,6 +1719,8 @@ static const char SETUP_CSS[] PROGMEM =
     "border:1px solid var(--line);background:var(--bg);color:#fff;font-size:15px}"
     "input:focus,select:focus{outline:none;border-color:var(--pri)}"
     ".hint{font-size:12px;color:var(--muted);margin:6px 0 0}"
+    ".hist{width:100%;border-collapse:collapse;font-size:13px}.hist td{padding:5px 4px;border-top:1px solid var(--line,#3334);vertical-align:top}"
+    ".hist td:first-child,.hist td:last-child{white-space:nowrap;color:var(--muted)}"
     ".hint i,.hint code{font-style:normal;background:#232B33;padding:1px 5px;border-radius:5px}"
     ".row{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.row>*{min-width:0}"
     ".sw{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;font-size:14px;color:#fff}"
@@ -2109,6 +2111,12 @@ void send_settings_page()
               "first restarts the stream the board sends to the panel (it also runs every second by itself); the "
               "second re-sends the panel's setup, as at power-on; the third resets the board's display "
               "controller and sets it up again, as at boot. The screen may blink."));
+  page_section_end();
+
+  page_section("Messages", -1, "last 10 banners");
+  pg(alert_history_html());
+  page_hint(F("Banners from Home Assistant (/notify), packages and the printer, newest first, with how each one ended. "
+              "Kept until the next restart."));
   page_section_end();
 
   page_section("Backup &amp; screenshots", -1, settings.shot_open ? "screenshots open" : NULL);

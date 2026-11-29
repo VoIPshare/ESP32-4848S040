@@ -17,10 +17,30 @@
 // one with the same id instead of queueing again, and {"clear": true, "id": ...}
 // removes just that one; a clear without an id removes them all.
 // A wait's time only starts once it is on the banner.
+//
+// History: the last ALERT_HISTORY_MAX banners, with when they came and how
+// they ended (tapped, cleared, timed out...), for the setup page.
 
 #define ALERT_BLINKS 6
 #define ALERT_URGENT_REBLINK_S 30
 #define ALERT_QUEUE_MAX 8
+#define ALERT_HISTORY_MAX 10
+
+enum AlertEnd : uint8_t { AE_WAITING, AE_SHOWING, AE_TAPPED, AE_CLEARED, AE_TIMED_OUT, AE_DROPPED };
+static const char *const ALERT_END_NAMES[] = {"waiting", "on the screen", "tapped", "cleared", "timed out", "dropped (queue full)"};
+
+struct AlertLog
+{
+  uint32_t seq;     // 0 = empty slot
+  time_t when;      // 0 if the clock wasn't set yet
+  uint32_t up_ms;   // millis() then, for "x min ago" without a clock
+  char text[96];
+  uint32_t rgb;
+  bool urgent;
+  uint8_t end;      // AlertEnd
+};
+static AlertLog alert_log[ALERT_HISTORY_MAX]; // ring, under data_lock
+static uint32_t alert_log_seq = 0;
 
 struct AlertItem
 {
@@ -31,6 +51,7 @@ struct AlertItem
   uint32_t rgb;
   uint32_t show_ms; // 0 = until tapped or cleared
   uint32_t seq;     // order of arrival
+  uint32_t log_seq; // its alert_log entry
 };
 
 // Under data_lock: alert_post()/alert_clear() run on any thread (the web
@@ -54,6 +75,22 @@ static char alert_label_now[112] = "";
 
 // Read by night_dim_active(): an urgent banner keeps the screen bright.
 bool alert_urgent_showing() { return alert_cur >= 0 && alert_showing_urgent; }
+
+// Under data_lock. Index of that history entry if still in the ring, else -1
+// (an int, not a pointer: Arduino's generated prototypes come before the struct).
+static int alert_log_find(uint32_t seq)
+{
+  for (int i = 0; i < ALERT_HISTORY_MAX; i++)
+    if (alert_log[i].seq && alert_log[i].seq == seq) return i;
+  return -1;
+}
+
+static void alert_log_end(int item, uint8_t end)
+{
+  if (item < 0) return;
+  int l = alert_log_find(alert_items[item].log_seq);
+  if (l >= 0) alert_log[l].end = end;
+}
 
 // Any thread. Queues a banner (see the top of this file); id "" = no id.
 void alert_post(const char *text, uint32_t rgb, uint32_t show_ms, bool urgent, const char *id)
@@ -80,9 +117,23 @@ void alert_post(const char *text, uint32_t rgb, uint32_t show_ms, bool urgent, c
           if (i == alert_cur || (pass == 0 && alert_items[i].urgent)) continue;
           if (slot < 0 || alert_items[i].seq < alert_items[slot].seq) slot = i;
         }
-      if (slot >= 0) Serial.printf("[Alert] queue full, dropped: %s\n", alert_items[slot].text);
+      if (slot >= 0)
+      {
+        Serial.printf("[Alert] queue full, dropped: %s\n", alert_items[slot].text);
+        alert_log_end(slot, AE_DROPPED);
+      }
     }
-    if (slot >= 0) alert_items[slot].seq = ++alert_seq;
+    if (slot >= 0)
+    {
+      alert_items[slot].seq = ++alert_seq;
+      AlertLog &l = alert_log[alert_log_seq % ALERT_HISTORY_MAX];
+      l.seq = ++alert_log_seq;
+      time_t now = time(nullptr);
+      l.when = now > 1700000000 ? now : 0;
+      l.up_ms = millis();
+      l.end = AE_WAITING;
+      alert_items[slot].log_seq = l.seq;
+    }
   }
   if (slot >= 0)
   {
@@ -93,6 +144,13 @@ void alert_post(const char *text, uint32_t rgb, uint32_t show_ms, bool urgent, c
     a.show_ms = show_ms;
     strlcpy(a.text, text, sizeof(a.text));
     strlcpy(a.id, id ? id : "", sizeof(a.id));
+    int l = alert_log_find(a.log_seq);
+    if (l >= 0)
+    {
+      strlcpy(alert_log[l].text, text, sizeof(alert_log[l].text));
+      alert_log[l].rgb = rgb;
+      alert_log[l].urgent = urgent;
+    }
     Serial.printf("[Alert] %s%s%s%s\n", urgent ? "(urgent) " : "", text, a.id[0] ? "  id=" : "", a.id);
   }
   data_unlock();
@@ -114,6 +172,7 @@ int alert_clear(const char *id)
   for (int i = 0; i < ALERT_QUEUE_MAX; i++)
     if (alert_items[i].used && (!id || !id[0] || !strcmp(alert_items[i].id, id)))
     {
+      alert_log_end(i, AE_CLEARED);
       alert_items[i].used = false;
       n++;
     }
@@ -129,6 +188,7 @@ void alert_dismiss_cb(lv_event_t *e)
   if (alert_cur >= 0)
   {
     Serial.printf("[Alert] dismissed: %s\n", alert_items[alert_cur].text);
+    alert_log_end(alert_cur, AE_TAPPED);
     alert_items[alert_cur].used = false;
   }
   data_unlock();
@@ -188,11 +248,13 @@ void alert_service()
       int32_t left = (int32_t)(alert_until_ms - millis());
       c.show_ms = left > 5000 ? left : 5000;
     }
+    alert_log_end(alert_cur, AE_WAITING);
     alert_cur = -1;
   }
   if (alert_cur < 0 && best >= 0)
   {
     alert_cur = best;
+    alert_log_end(best, AE_SHOWING);
     show_new = true;
   }
   if (alert_cur >= 0 && alert_cur_changed) show_new = true;
@@ -264,7 +326,11 @@ void alert_tick()
   if (!alert_showing_forever && (int32_t)(alert_until_ms - millis()) <= 0)
   {
     data_lock();
-    if (alert_cur >= 0) alert_items[alert_cur].used = false;
+    if (alert_cur >= 0)
+    {
+      alert_log_end(alert_cur, AE_TIMED_OUT);
+      alert_items[alert_cur].used = false;
+    }
     data_unlock();
     alert_service();
   }
@@ -274,4 +340,39 @@ void alert_tick()
 void alert_poll()
 {
   if (alert_dirty) alert_service();
+}
+
+// Setup page: the history table, newest first. Any thread.
+String alert_history_html()
+{
+  AlertLog copy[ALERT_HISTORY_MAX];
+  data_lock();
+  memcpy(copy, alert_log, sizeof(copy));
+  uint32_t last = alert_log_seq;
+  data_unlock();
+  if (!last) return "<p class='hint'>No messages since the last restart.</p>";
+  String h = "<table class='hist'>";
+  for (uint32_t k = 0; k < ALERT_HISTORY_MAX && k < last; k++)
+  {
+    const AlertLog &l = copy[(last - 1 - k) % ALERT_HISTORY_MAX];
+    if (!l.seq) continue;
+    char when[24];
+    struct tm t;
+    if (l.when && localtime_r(&l.when, &t)) strftime(when, sizeof(when), "%d/%m %H:%M:%S", &t);
+    else snprintf(when, sizeof(when), "%lu min ago", (unsigned long)((millis() - l.up_ms) / 60000UL));
+    // LVGL's symbol glyphs (U+F000-F8FF, UTF-8 EF 80-A3 xx) mean nothing in a browser.
+    String text;
+    for (const char *p = l.text; *p; p++)
+    {
+      if ((uint8_t)p[0] == 0xEF && (uint8_t)p[1] >= 0x80 && (uint8_t)p[1] <= 0xA3 && p[2]) { p += 2; continue; }
+      text += *p;
+    }
+    text.trim();
+    char dot[128];
+    snprintf(dot, sizeof(dot), "<span style='display:inline-block;width:10px;height:10px;border-radius:5px;background:#%06lX'></span> ",
+             (unsigned long)l.rgb);
+    h += String("<tr><td>") + when + "</td><td>" + dot + html_escape(text) + (l.urgent ? " <b>(urgent)</b>" : "") +
+         "</td><td>" + ALERT_END_NAMES[l.end < 6 ? l.end : 0] + "</td></tr>";
+  }
+  return h + "</table>";
 }
