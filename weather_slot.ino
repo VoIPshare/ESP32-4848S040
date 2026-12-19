@@ -14,6 +14,8 @@
 
 #define CALL_SHOW_AFTER_MS (30UL * 1000UL)
 #define CALL_SHOW_MAX_MS (2UL * 60UL * 1000UL)
+#define CALL_ALT_MS 2000UL                  // a named call's card: name and number take turns this long each
+#define CALL_ALT_AFTER_MS (4UL * 1000UL)    // while it rings and this long after (answered or not), then the name
 #define SLOT_SWAP_MS (20UL * 1000UL)
 
 static lv_obj_t *home_call_card = NULL, *home_call_name = NULL, *home_call_sub = NULL;
@@ -29,6 +31,8 @@ static lv_obj_t *vm_icon = NULL, *vm_icon_lab = NULL; // every screen, next to t
 static lv_obj_t *problem_icon = NULL, *problem_icon_lab = NULL; // same row: a red warning while something's wrong
 static uint32_t call_shown_ms = 0, call_ringing_ms = 0; // when it started / was last seen ringing
 static bool call_showing = false;
+static char call_alt_name[48] = "", call_alt_num[40] = ""; // both set: the card's big line takes turns
+static int8_t call_alt_shown = 0;                          // 0 the name, 1 the number
 static bool media_playing = false;
 
 // A rounded card in the stats row's spot (stats: 80 px tall, 56 px above
@@ -259,6 +263,18 @@ static void weather_slot_tick(lv_timer_t *t)
     if (ringing) call_ringing_ms = millis();
     if (millis() - call_ringing_ms > CALL_SHOW_AFTER_MS || millis() - call_shown_ms > CALL_SHOW_MAX_MS) call_showing = false;
   }
+  // A named call: the card's big line goes name, number, name... while it
+  // rings and CALL_ALT_AFTER_MS after, then stays on the name.
+  if (call_showing && call_alt_name[0] && call_alt_num[0])
+  {
+    bool cycling = millis() - call_ringing_ms < CALL_ALT_AFTER_MS;
+    int8_t show = cycling ? (int8_t)(((millis() - call_shown_ms) / CALL_ALT_MS) % 2) : 0;
+    if (show != call_alt_shown)
+    {
+      call_alt_shown = show;
+      lv_label_set_text(home_call_name, show ? call_alt_num : call_alt_name);
+    }
+  }
   lv_obj_t *want = home_weather_stats;
   if (call_showing) want = home_call_card;
   else
@@ -301,6 +317,9 @@ void home_call_apply()
   bool named = call_name[0] && strcmp(call_name, call_number);
   const char *kind = tr(call_outgoing ? S_OUTGOING_CALL : S_INCOMING_CALL);
   lv_label_set_text_fmt(home_call_big_head, LV_SYMBOL_CALL "  %s", kind);
+  strlcpy(call_alt_name, named && call_number[0] ? call_name : "", sizeof(call_alt_name));
+  strlcpy(call_alt_num, named && call_number[0] ? num : "", sizeof(call_alt_num));
+  call_alt_shown = 0;
   if (named)
   {
     lv_label_set_text(home_call_name, call_name);
