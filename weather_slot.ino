@@ -24,7 +24,7 @@ static lv_obj_t *home_print_card = NULL, *home_print_icon = NULL, *home_print_na
 static bool print_running = false;
 static lv_obj_t *home_px_card = NULL, *home_px_sub = NULL, *home_px_count = NULL;
 static bool px_offline = false; // the Proxmox card has something to show // the printing card has something to show (printing, finished, error)
-static lv_obj_t *home_call_big = NULL, *home_call_big_name = NULL, *home_call_big_num = NULL;
+static lv_obj_t *home_call_big = NULL, *home_call_big_head = NULL, *home_call_big_name = NULL, *home_call_big_num = NULL;
 static lv_obj_t *vm_icon = NULL, *vm_icon_lab = NULL; // every screen, next to the Wi-Fi icon
 static lv_obj_t *problem_icon = NULL, *problem_icon_lab = NULL; // same row: a red warning while something's wrong
 static uint32_t call_shown_ms = 0, call_ringing_ms = 0; // when it started / was last seen ringing
@@ -72,7 +72,7 @@ static void vm_icon_update()
 // From create_home_screen(), right after the stats row.
 void build_home_slot_cards(lv_obj_t *parent)
 {
-  // Incoming call: phone icon, the name (or number) big, the number under it.
+  // Incoming (or outgoing) call: phone icon, the name (or number) big, the number under it.
   home_call_card = slot_card(parent, lv_color_hex(0x1B3A20));
   lv_obj_t *phone = lv_label_create(home_call_card);
   lv_label_set_text(phone, LV_SYMBOL_CALL);
@@ -172,7 +172,7 @@ void build_home_slot_cards(lv_obj_t *parent)
   lv_obj_set_flex_flow(home_call_big, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(home_call_big, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_add_flag(home_call_big, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_t *head = lv_label_create(home_call_big);
+  lv_obj_t *head = home_call_big_head = lv_label_create(home_call_big);
   lv_label_set_text_fmt(head, LV_SYMBOL_CALL "  %s", tr(S_INCOMING_CALL));
   lv_obj_set_style_text_font(head, &lv_font_ui_18, LV_PART_MAIN);
   lv_obj_set_style_text_color(head, COLOR_SUCCESS, LV_PART_MAIN);
@@ -299,15 +299,17 @@ void home_call_apply()
   char num[40];
   format_phone(call_number, num, sizeof(num));
   bool named = call_name[0] && strcmp(call_name, call_number);
+  const char *kind = tr(call_outgoing ? S_OUTGOING_CALL : S_INCOMING_CALL);
+  lv_label_set_text_fmt(home_call_big_head, LV_SYMBOL_CALL "  %s", kind);
   if (named)
   {
     lv_label_set_text(home_call_name, call_name);
-    lv_label_set_text_fmt(home_call_sub, "%s  \xE2\x80\xA2  %s", tr(S_INCOMING_CALL), call_number[0] ? num : tr(S_UNKNOWN));
+    lv_label_set_text_fmt(home_call_sub, "%s  \xE2\x80\xA2  %s", kind, call_number[0] ? num : tr(S_UNKNOWN));
   }
   else
   {
     lv_label_set_text(home_call_name, call_number[0] ? num : tr(S_UNKNOWN));
-    lv_label_set_text(home_call_sub, tr(S_INCOMING_CALL));
+    lv_label_set_text(home_call_sub, kind);
   }
   // Big view: the name in its own size above the number. The number fonts
   // only have digits - + and space: anything else (no number, letters,

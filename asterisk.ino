@@ -6,8 +6,8 @@
 // how it ended, for the recent calls on the Phone screen.
 //
 // Outgoing calls (a watched extension - or, with none listed, any phone -
-// dialing an outside number) go to the recent calls only, with the number
-// dialed, read from DialString ("trunk/5145551234", "5145551234@trunk").
+// dialing an outside number) show on Home as "Outgoing call" with the number
+// dialed (no TV pop-up), read from DialString ("trunk/5145551234", "5145551234@trunk").
 //
 // Voicemail: MessageWaiting events keep the message counts of the watched
 // mailboxes (the extensions' numbers in any context, or exactly
@@ -64,8 +64,9 @@ static char ami_note[64] = ""; // call back result, shown for AMI_NOTE_MS
 static uint32_t ami_note_ms = 0;
 static volatile bool ami_status_refresh = false;
 
-// The caller ringing right now, for Home.
+// The caller ringing right now (or the number one of ours is calling), for Home.
 static char call_number[32] = "", call_name[48] = "";
+static bool call_outgoing = false;
 static volatile bool call_ui_refresh = false;
 
 // Recent calls to the watched extensions, newest first. One per calling
@@ -361,6 +362,9 @@ static void ami_dial_begin(bool outgoing, const char *dialed)
     {
       strlcpy(c.number, dialed, sizeof(c.number));
       c.name[0] = '\0';
+      strlcpy(call_number, dialed, sizeof(call_number));
+      call_name[0] = '\0';
+      call_outgoing = true;
     }
     else
     {
@@ -368,11 +372,16 @@ static void ami_dial_begin(bool outgoing, const char *dialed)
       strlcpy(c.name, ami_blank(ami_ev.cid_name) ? "" : ami_ev.cid_name, sizeof(c.name));
       strlcpy(call_number, c.number, sizeof(call_number));
       strlcpy(call_name, c.name, sizeof(call_name));
+      call_outgoing = false;
     }
   }
   if (call_log[i].status != CALL_ANSWERED) call_log[i].status = CALL_RINGING; // next phone of a hunt group
   data_unlock();
-  if (fresh && outgoing) Serial.printf("[AMI] %s calling %s\n", ami_ev.chan, dialed); // not an incoming call: no Home card, no TV
+  if (fresh && outgoing)
+  {
+    Serial.printf("[AMI] %s calling %s\n", ami_ev.chan, dialed);
+    call_ui_refresh = true; // Home shows it as outgoing; no TV pop-up
+  }
   else if (fresh)
   {
     Serial.printf("[AMI] call for %s from %s\n", ami_ev.dest_chan, ami_ev.cid_num);
