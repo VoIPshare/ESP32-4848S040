@@ -5,6 +5,10 @@
 // place of humidity / wind / UV while it rings and 30 s after (weather_slot.ino). DialEnd says
 // how it ended, for the recent calls on the Phone screen.
 //
+// Outgoing calls (a watched extension - or, with none listed, any phone -
+// dialing an outside number) go to the recent calls only, with the number
+// dialed, read from DialString ("trunk/5145551234", "5145551234@trunk").
+//
 // Voicemail: MessageWaiting events keep the message counts of the watched
 // mailboxes (the extensions' numbers in any context, or exactly
 // "101@other" when written so; every mailbox when none are set); when a
@@ -46,6 +50,7 @@ static struct
 {
   char event[24], response[16], message[64], action_id[8];
   char uid[40], cid_num[32], cid_name[48];
+  char chan[64], dial_string[96]; // calling channel, what Dial was given
   char dest_chan[64], dest_num[32], dest_exten[32], dial_status[16];
   char mailbox[48], new_msgs[8], old_msgs[8];
   char vm_box[24], vm_context[24]; // VoicemailUserEntry
@@ -71,6 +76,7 @@ struct CallLogEntry
   char uid[40], number[32], name[48];
   time_t when;
   uint8_t status;
+  bool outgoing; // number is the one dialed
 };
 static CallLogEntry call_log[CALL_LOG_MAX];
 static int call_log_count = 0;
@@ -176,10 +182,10 @@ static void ami_callback_ext(char *out, size_t n)
   if (ami_next_ext(p, ext, sizeof(ext))) ami_ext_number(ext, out, n);
 }
 
-// True when the ringing side is one of the watched extensions (or none set).
+// True when a channel / number is one of the watched extensions (or none set).
 // An entry matches the extension number or the channel's device: "101" or
-// "PJSIP/101" both match DestChannel "PJSIP/101-0000002a".
-static bool ami_ext_match()
+// "PJSIP/101" both match "PJSIP/101-0000002a".
+static bool ami_watched(const char *chan, const char *num, const char *exten)
 {
   const char *p = settings.ami_ext;
   if (!*p) return true;
@@ -189,9 +195,8 @@ static bool ami_ext_match()
     char *at = strchr(ext, '@'); // "101@office" is for the mailbox
     if (at) *at = '\0';
     int len = strlen(ext);
-    if (!strcmp(ext, ami_ev.dest_num) || !strcmp(ext, ami_ev.dest_exten)) return true;
+    if (!strcmp(ext, num) || !strcmp(ext, exten)) return true;
     // Device part of the channel: "PJSIP/101" from "PJSIP/101-0000002a".
-    const char *chan = ami_ev.dest_chan;
     const char *dash = strrchr(chan, '-');
     int dev_len = dash ? dash - chan : strlen(chan);
     const char *slash = strchr(chan, '/');
@@ -199,6 +204,52 @@ static bool ami_ext_match()
     if (slash && slash < chan + dev_len && dev_len - (slash + 1 - chan) == len && !strncmp(slash + 1, ext, len)) return true;
   }
   return false;
+}
+
+// The ringing side of a DialBegin is watched.
+static bool ami_ext_match()
+{
+  return ami_watched(ami_ev.dest_chan, ami_ev.dest_num, ami_ev.dest_exten);
+}
+
+static int ami_digits(const char *s)
+{
+  int n = 0;
+  for (; *s; s++)
+    if (*s >= '0' && *s <= '9') n++;
+  return n;
+}
+
+// The number a DialBegin dials, from DialString: "voipms/5145551234",
+// "5145551234@voipms" -> "5145551234"; "101/sip:101@192.168.1.50:5060" -> "101";
+// "101@from-queue/n" (a Local channel and its options) -> "101".
+static void ami_dialed_number(char *out, size_t n)
+{
+  char s[96];
+  strlcpy(s, ami_ev.dial_string, sizeof(s));
+  char *sip = strstr(s, "/sip");
+  if (sip) *sip = '\0';
+  char *slash;
+  while ((slash = strrchr(s, '/')) && !ami_digits(slash + 1)) *slash = '\0'; // "/n" options
+  const char *num = slash ? slash + 1 : s;
+  strlcpy(out, num, n);
+  char *at = strchr(out, '@');
+  if (at) *at = '\0';
+}
+
+// True when this DialBegin is one of our phones calling out; dialed gets the number.
+// An outside number has 7+ digits; the calling channel is a phone (not a
+// Local/ leg of a ring group or follow-me, nor call back's Originate) that is
+// watched, or, with none listed, one whose caller ID is an extension.
+static bool ami_outgoing(char *dialed, size_t n)
+{
+  ami_dialed_number(dialed, n);
+  if (ami_digits(dialed) < 7 && ami_digits(ami_ev.dest_exten) >= 7) strlcpy(dialed, ami_ev.dest_exten, n);
+  if (ami_digits(dialed) < 7) return false;
+  if (!ami_ev.chan[0] || !strncmp(ami_ev.chan, "Local/", 6)) return false;
+  if (settings.ami_ext[0]) return ami_watched(ami_ev.chan, ami_ev.cid_num, "");
+  int d = ami_digits(ami_ev.cid_num);
+  return d > 0 && d < 7;
 }
 
 // Mailbox of an extension entry: "PJSIP/101" -> "101@default", "101@office" as is.
@@ -291,7 +342,7 @@ static int call_log_find(const char *uid)
   return -1;
 }
 
-static void ami_dial_begin()
+static void ami_dial_begin(bool outgoing, const char *dialed)
 {
   data_lock();
   int i = call_log_find(ami_ev.uid);
@@ -303,15 +354,26 @@ static void ami_dial_begin()
     i = 0;
     CallLogEntry &c = call_log[0];
     strlcpy(c.uid, ami_ev.uid, sizeof(c.uid));
-    strlcpy(c.number, ami_blank(ami_ev.cid_num) ? "" : ami_ev.cid_num, sizeof(c.number));
-    strlcpy(c.name, ami_blank(ami_ev.cid_name) ? "" : ami_ev.cid_name, sizeof(c.name));
     c.when = time(nullptr);
-    strlcpy(call_number, c.number, sizeof(call_number));
-    strlcpy(call_name, c.name, sizeof(call_name));
+    c.status = CALL_RINGING; // [0] still held a copy of the previous call
+    c.outgoing = outgoing;
+    if (outgoing)
+    {
+      strlcpy(c.number, dialed, sizeof(c.number));
+      c.name[0] = '\0';
+    }
+    else
+    {
+      strlcpy(c.number, ami_blank(ami_ev.cid_num) ? "" : ami_ev.cid_num, sizeof(c.number));
+      strlcpy(c.name, ami_blank(ami_ev.cid_name) ? "" : ami_ev.cid_name, sizeof(c.name));
+      strlcpy(call_number, c.number, sizeof(call_number));
+      strlcpy(call_name, c.name, sizeof(call_name));
+    }
   }
   if (call_log[i].status != CALL_ANSWERED) call_log[i].status = CALL_RINGING; // next phone of a hunt group
   data_unlock();
-  if (fresh)
+  if (fresh && outgoing) Serial.printf("[AMI] %s calling %s\n", ami_ev.chan, dialed); // not an incoming call: no Home card, no TV
+  else if (fresh)
   {
     Serial.printf("[AMI] call for %s from %s\n", ami_ev.dest_chan, ami_ev.cid_num);
     call_ui_refresh = true; // Home shows it
@@ -406,7 +468,12 @@ static void ami_event_done()
     snprintf(box, sizeof(box), "%s@%s", ami_ev.vm_box, ami_ev.vm_context[0] ? ami_ev.vm_context : "default");
     if (ami_mailbox_watched(box)) vm_update(box, atoi(ami_ev.new_msgs), atoi(ami_ev.old_msgs), NULL, NULL);
   }
-  else if (!strcmp(ami_ev.event, "DialBegin") && ami_ext_match()) ami_dial_begin();
+  else if (!strcmp(ami_ev.event, "DialBegin"))
+  {
+    char dialed[32];
+    if (ami_outgoing(dialed, sizeof(dialed))) ami_dial_begin(true, dialed);
+    else if (ami_ext_match()) ami_dial_begin(false, NULL);
+  }
   else if (!strcmp(ami_ev.event, "DialEnd")) ami_dial_end();
   memset(&ami_ev, 0, sizeof(ami_ev));
 }
@@ -430,6 +497,8 @@ static void ami_line_done()
       {"Uniqueid", ami_ev.uid, sizeof(ami_ev.uid)},
       {"CallerIDNum", ami_ev.cid_num, sizeof(ami_ev.cid_num)},
       {"CallerIDName", ami_ev.cid_name, sizeof(ami_ev.cid_name)},
+      {"Channel", ami_ev.chan, sizeof(ami_ev.chan)},
+      {"DialString", ami_ev.dial_string, sizeof(ami_ev.dial_string)},
       {"DestChannel", ami_ev.dest_chan, sizeof(ami_ev.dest_chan)},
       {"DestCallerIDNum", ami_ev.dest_num, sizeof(ami_ev.dest_num)},
       {"DestExten", ami_ev.dest_exten, sizeof(ami_ev.dest_exten)},
@@ -650,9 +719,11 @@ void phone_apply_to_ui()
     lv_obj_align(phone_row_who[i], LV_ALIGN_LEFT_MID, 100, named ? -8 : 0);
     (named ? lv_obj_clear_flag : lv_obj_add_flag)(phone_row_num[i], LV_OBJ_FLAG_HIDDEN);
     static const char *const ST[] = {"Ringing", "Answered", "Missed", "Busy"};
+    static const char *const ST_OUT[] = {"Calling", "Outgoing", "No answer", "Busy"};
     static const uint32_t ST_COLOR[] = {0x00BCD4, 0x4CAF50, 0xEF5350, 0xFF9800};
-    lv_label_set_text(phone_row_status[i], ST[c.status & 3]);
-    lv_obj_set_style_text_color(phone_row_status[i], lv_color_hex(ST_COLOR[c.status & 3]), LV_PART_MAIN);
+    static const uint32_t ST_OUT_COLOR[] = {0x00BCD4, 0x90A4AE, 0x90A4AE, 0xFF9800};
+    lv_label_set_text(phone_row_status[i], (c.outgoing ? ST_OUT : ST)[c.status & 3]);
+    lv_obj_set_style_text_color(phone_row_status[i], lv_color_hex((c.outgoing ? ST_OUT_COLOR : ST_COLOR)[c.status & 3]), LV_PART_MAIN);
     (ext[0] && c.number[0] ? lv_obj_clear_flag : lv_obj_add_flag)(phone_row_btn[i], LV_OBJ_FLAG_HIDDEN);
   }
   (call_log_count ? lv_obj_add_flag : lv_obj_clear_flag)(phone_empty_lab, LV_OBJ_FLAG_HIDDEN);
