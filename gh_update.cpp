@@ -1,4 +1,5 @@
 #include "gh_update.h"
+#include "direct_fetch.h"
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
@@ -76,6 +77,7 @@ bool gh_latest_version(char *out, size_t n)
 {
   WiFiClientSecure client;
   client.setCACert(GH_ROOT_CAS);
+  net_request_prepare(client);
   HTTPClient http;
   http.setTimeout(15000);
   // /releases/latest answers with a redirect to .../releases/tag/firmware-X.Y:
@@ -119,6 +121,7 @@ bool gh_install(const char *version, void (*progress)(int, int), char *err, size
 
   WiFiClientSecure client;
   client.setCACert(GH_ROOT_CAS);
+  net_request_prepare(client);
   client.setTimeout(30);
   httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS); // to release-assets.githubusercontent.com
   httpUpdate.rebootOnUpdate(true);

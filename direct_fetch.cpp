@@ -7,10 +7,17 @@
 #include <ArduinoJson.h>
 #include <ctype.h>
 #include <new>
+#include "esp_task_wdt.h"
 
 #define DF_USER_AGENT "Mozilla/5.0 (ESP32 Dashboard)"
 
 // ----------------------- Helpers -----------------------
+
+void net_request_prepare(WiFiClientSecure &client)
+{
+  esp_task_wdt_reset();
+  client.setHandshakeTimeout(NET_HANDSHAKE_S); // seconds, not ms
+}
 
 static void url_encode(const char *in, char *out, size_t cap)
 {
@@ -39,6 +46,7 @@ static bool http_get_json(const char *url, JsonDocument &doc, const JsonDocument
 {
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.setTimeout(10000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -324,6 +332,7 @@ bool df_fetch_makerworld(const char *uid, DfMakerWorld *out)
 
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.useHTTP10(true); // no chunked encoding, so the ~1 MB answer can be parsed as a stream
   http.setTimeout(15000);
@@ -410,6 +419,7 @@ bool df_fetch_makerworld_profile(const char *uid, DfMakerWorldProfile *out)
 
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.useHTTP10(true);
   http.setTimeout(15000);
@@ -864,6 +874,7 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
 {
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.useHTTP10(true); // no chunked encoding, so the raw stream is the file
   http.setTimeout(15000);
@@ -1029,6 +1040,7 @@ bool df_fetch_tracking(const char *api_key, TrackingItem *out, int max, int *cou
 
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.useHTTP10(true); // no chunked encoding, so the answer can be parsed as a stream
   http.setTimeout(15000);
@@ -1129,6 +1141,7 @@ bool df_fetch_flight(const char *api_key, LiveFlight *f)
 
   WiFiClientSecure client;
   client.setInsecure();
+  net_request_prepare(client);
   HTTPClient http;
   http.setTimeout(15000);
   if (!http.begin(client, url)) return false;

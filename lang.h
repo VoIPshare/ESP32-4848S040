@@ -36,6 +36,7 @@ enum LangKey
   S_UP_NEXT, S_DONE, S_NOW, S_IN_MIN, S_IN_H, S_IN_H_MIN, S_IN_DAYS, S_MIN_LEFT,
   S_LOADING, S_LOAD_FAILED, S_NO_EVENTS_MONTH, S_NOTHING_WEEK, S_PRINTER_PROBLEM, S_PRINT_STARTED,
   S_FIX_DISPLAY,
+  S_ALARMS_LOST, S_HA_NO_LINK, S_HA_BAD_TOKEN,
   S_COUNT
 };
 
@@ -121,6 +122,9 @@ static const char *const LANG_STR[S_COUNT][LANG_COUNT] = {
     {"Printer problem", "Problema stampante", "Probl\xC3\xA8me d'imprimante"},
     {"Print started", "Stampa iniziata", "Impression lanc\xC3\xA9" "e"},
     {"Fix display", "Ripara schermo", "R\xC3\xA9parer l'\xC3\xA9" "cran"},
+    {"Alarm sensors offline", "Sensori di allarme offline", "Capteurs d'alarme hors ligne"},
+    {"No connection to Home Assistant", "Nessuna connessione a Home Assistant", "Pas de connexion \xC3\xA0 Home Assistant"},
+    {"Home Assistant refuses the token", "Token rifiutato da Home Assistant", "Jeton refus\xC3\xA9 par Home Assistant"},
 };
 
 static inline const char *tr(LangKey k) { return LANG_STR[k][ui_lang < LANG_COUNT ? ui_lang : 0]; }

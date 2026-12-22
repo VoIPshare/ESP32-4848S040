@@ -69,13 +69,15 @@ uint8_t web_service_status(int svc, char *txt, size_t n)
     int alarms_total, alarms_on = ha_alarms_active(&alarms_total);
     char al[32] = "";
     if (alarms_total) snprintf(al, sizeof(al), alarms_on ? ", %d ALARM" : ", %d alarms ok", alarms_on ? alarms_on : alarms_total);
-    if (!settings.ha_entities[0]) { snprintf(txt, n, "%s%s", ha_link_mode(), al); return alarms_on ? WS_ERR : WS_OK; }
+    if (ha_alarms_lost && !alarms_on) snprintf(al, sizeof(al), ", %d/%d alarms OFFLINE", (int)ha_alarms_lost, alarms_total);
+    bool alarms_bad = alarms_on || ha_alarms_lost;
+    if (!settings.ha_entities[0]) { snprintf(txt, n, "%s%s", ha_link_mode(), al); return alarms_bad ? WS_ERR : WS_OK; }
     if (!ha_fetched) { snprintf(txt, n, "connecting"); return WS_OFF; }
     int ok = 0;
     for (int i = 0; i < ha_count; i++)
       if (ha[i].ok) ok++;
     snprintf(txt, n, "%s, %d/%d entities%s", ha_link_mode(), ok, ha_count, al);
-    return ok == ha_count && !alarms_on ? WS_OK : WS_ERR;
+    return ok == ha_count && !alarms_bad ? WS_OK : WS_ERR;
   }
   case SVC_PHONE:
     if (!ami_configured()) { snprintf(txt, n, "not set up"); return WS_OFF; }

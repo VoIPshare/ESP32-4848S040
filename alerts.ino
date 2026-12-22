@@ -47,7 +47,7 @@ struct AlertItem
   bool used;
   bool urgent;
   char text[96];
-  char id[40];
+  char id[48]; // as long as HaEntity.id: Home Assistant alarms use the entity ID
   uint32_t rgb;
   uint32_t show_ms; // 0 = until tapped or cleared
   uint32_t seq;     // order of arrival
@@ -92,6 +92,12 @@ static void alert_log_end(int item, uint8_t end)
   if (l >= 0) alert_log[l].end = end;
 }
 
+// Same id? A longer one is compared as it was stored (cut to fit).
+static bool alert_id_is(int item, const char *id)
+{
+  return !strncmp(alert_items[item].id, id, sizeof(alert_items[item].id) - 1);
+}
+
 // Any thread. Queues a banner (see the top of this file); id "" = no id.
 void alert_post(const char *text, uint32_t rgb, uint32_t show_ms, bool urgent, const char *id)
 {
@@ -99,7 +105,7 @@ void alert_post(const char *text, uint32_t rgb, uint32_t show_ms, bool urgent, c
   int slot = -1;
   if (id && id[0])
     for (int i = 0; i < ALERT_QUEUE_MAX; i++)
-      if (alert_items[i].used && !strcmp(alert_items[i].id, id)) slot = i;
+      if (alert_items[i].used && alert_id_is(i, id)) slot = i;
   if (slot >= 0)
   {
     if (slot == alert_cur) alert_cur_changed = true;
@@ -170,7 +176,7 @@ int alert_clear(const char *id)
   int n = 0;
   data_lock();
   for (int i = 0; i < ALERT_QUEUE_MAX; i++)
-    if (alert_items[i].used && (!id || !id[0] || !strcmp(alert_items[i].id, id)))
+    if (alert_items[i].used && (!id || !id[0] || alert_id_is(i, id)))
     {
       alert_log_end(i, AE_CLEARED);
       alert_items[i].used = false;

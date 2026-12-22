@@ -12,7 +12,15 @@
 // for loop() to apply.
 
 #include <Arduino.h>
+#include <WiFiClientSecure.h>
 #include "calendar_types.h"
+
+// Before every network request (network_task only): restarts the watchdog's
+// count (WDT_TIMEOUT_S), so several slow requests in a row don't add up to a
+// restart, and limits the TLS handshake, which would otherwise wait 120 s -
+// longer than the watchdog - for a server that connects but doesn't answer.
+#define NET_HANDSHAKE_S 12
+void net_request_prepare(WiFiClientSecure &client);
 
 #define ICS_MAX_FEEDS 3
 #define ICS_URL_MAX 257

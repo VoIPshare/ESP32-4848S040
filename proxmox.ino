@@ -95,6 +95,7 @@ void proxmox_fetch()
 
   WiFiClientSecure client;
   client.setInsecure(); // Proxmox's default web cert is self-signed
+  net_request_prepare(client);
   HTTPClient http;
   if (!http.begin(client, url))
   {

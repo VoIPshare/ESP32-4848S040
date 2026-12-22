@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.71"
+#define FW_VERSION "3.72"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -1420,6 +1420,7 @@ void fetch_weather()
 
   WiFiClientSecure client;
   client.setInsecure(); // read-only public API, no cert pinning needed
+  net_request_prepare(client);
   HTTPClient http;
   if (!http.begin(client, url))
   {
@@ -2531,6 +2532,9 @@ void handle_update_upload()
   {
     Update.abort();
     Serial.println("[OTA] upload aborted");
+    // handle_update_done() isn't called after an abort: light the screen again here.
+    ota_in_progress = false;
+    ota_needs_ui_refresh = true;
   }
 }
 

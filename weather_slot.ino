@@ -2,7 +2,8 @@
 // The stats row under the weather shares its place with two cards:
 //  - an incoming call (asterisk.ino), ahead of everything: while it rings,
 //    and CALL_SHOW_AFTER_MS after (CALL_SHOW_MAX_MS at most; a tap hides it);
-//  - Proxmox nodes offline (proxmox.ino), what's playing on Jellyfin
+//  - alarm sensors that aren't being watched (homeassistant.ino), Proxmox
+//    nodes offline (proxmox.ino), what's playing on Jellyfin
 //    (jellyfin.ino) and the printer (bambu.ino: printing, finished for 10
 //    min, or can't connect), taking turns with the stats every SLOT_SWAP_MS while
 //    there's something to show.
@@ -26,6 +27,8 @@ static lv_obj_t *home_print_card = NULL, *home_print_icon = NULL, *home_print_na
 static bool print_running = false;
 static lv_obj_t *home_px_card = NULL, *home_px_sub = NULL, *home_px_count = NULL;
 static bool px_offline = false; // the Proxmox card has something to show // the printing card has something to show (printing, finished, error)
+static lv_obj_t *home_al_card = NULL, *home_al_sub = NULL, *home_al_count = NULL;
+static int alarms_lost = 0; // the alarm sensors card has something to show
 static lv_obj_t *home_call_big = NULL, *home_call_big_head = NULL, *home_call_big_name = NULL, *home_call_big_num = NULL;
 static lv_obj_t *vm_icon = NULL, *vm_icon_lab = NULL; // every screen, next to the Wi-Fi icon
 static lv_obj_t *problem_icon = NULL, *problem_icon_lab = NULL; // same row: a red warning while something's wrong
@@ -162,6 +165,23 @@ void build_home_slot_cards(lv_obj_t *parent)
   lv_obj_set_style_text_color(home_px_count, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
   lv_obj_align(home_px_count, LV_ALIGN_RIGHT_MID, -18, 0);
 
+  // Alarm sensors (Home Assistant) that couldn't raise an alarm right now.
+  // Amber, not the red of a real alarm.
+  home_al_card = slot_card(parent, lv_color_hex(0x5A3A0A));
+  lv_obj_t *warn = lv_label_create(home_al_card);
+  lv_label_set_text(warn, LV_SYMBOL_WARNING);
+  lv_obj_set_style_text_font(warn, &lv_font_ui_24, LV_PART_MAIN);
+  lv_obj_set_style_text_color(warn, COLOR_WARNING, LV_PART_MAIN);
+  lv_obj_align(warn, LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_t *al_title = slot_label(home_al_card, &lv_font_ui_20, lv_color_hex(0xFFFFFF), 52, 7, 320);
+  lv_label_set_text(al_title, tr(S_ALARMS_LOST));
+  home_al_sub = slot_label(home_al_card, &lv_font_ui_14, lv_color_hex(0xFFE0B2), 52, 35, 320);
+  home_al_count = lv_label_create(home_al_card);
+  lv_label_set_text(home_al_count, "");
+  lv_obj_set_style_text_font(home_al_count, &lv_font_ui_28, LV_PART_MAIN);
+  lv_obj_set_style_text_color(home_al_count, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+  lv_obj_align(home_al_count, LV_ALIGN_RIGHT_MID, -18, 0);
+
   // Big caller ID: the whole weather panel, everything centered.
   home_call_big = lv_obj_create(parent);
   lv_obj_set_size(home_call_big, 480, 300);
@@ -212,18 +232,32 @@ void build_home_slot_cards(lv_obj_t *parent)
   lv_timer_create(weather_slot_tick, 500, NULL);
 }
 
-// What the red top-row warning counts: each offline Proxmox node, and the
-// printer when it can't be reached (bambu_gave_up).
+// What the red top-row warning counts: each offline Proxmox node, each alarm
+// sensor not being watched, and the printer when it can't be reached (bambu_gave_up).
 static int problem_count()
 {
   int n = proxmox.valid ? proxmox_offline_count() : 0;
   if (bambu_gave_up) n++;
+  n += alarms_lost;
   return n;
 }
 
 // Shows exactly one of the stats row, the call card and the media card.
 static void weather_slot_tick(lv_timer_t *t)
 {
+  if (home_al_card)
+  {
+    static char shown[96] = "";
+    char why[96];
+    int lost = ha_alarms_watch(why, sizeof(why));
+    if (lost != alarms_lost) lv_label_set_text_fmt(home_al_count, "%d", lost);
+    if (strcmp(why, shown))
+    {
+      strlcpy(shown, why, sizeof(shown));
+      lv_label_set_text(home_al_sub, why);
+    }
+    alarms_lost = lost;
+  }
   // Top-right: in the Wi-Fi icon's place while that one is hidden (it
   // auto-hides), just left of it while it shows. Same middle line (y 21).
   if (vm_icon)
@@ -280,8 +314,9 @@ static void weather_slot_tick(lv_timer_t *t)
   else
   {
     // The stats, then whichever of print / media has something, in turn.
-    lv_obj_t *turns[4] = {home_weather_stats};
+    lv_obj_t *turns[5] = {home_weather_stats};
     int n = 1;
+    if (alarms_lost) turns[n++] = home_al_card;
     if (px_offline) turns[n++] = home_px_card;
     if (print_running) turns[n++] = home_print_card;
     if (media_playing) turns[n++] = home_media_card;
@@ -297,7 +332,7 @@ static void weather_slot_tick(lv_timer_t *t)
     want = home_weather_stats; // underneath, for when it goes
   }
   else if (home_call_big && !lv_obj_has_flag(home_call_big, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(home_call_big, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_t *all[] = {home_weather_stats, home_call_card, home_media_card, home_print_card, home_px_card};
+  lv_obj_t *all[] = {home_weather_stats, home_call_card, home_media_card, home_print_card, home_px_card, home_al_card};
   for (lv_obj_t *o : all)
   {
     if (!o) continue;
@@ -395,7 +430,8 @@ void home_vm_apply()
 
 static void slot_open_screen_cb(lv_event_t *e)
 {
-  jump_to_screen((uint8_t)(uintptr_t)lv_event_get_user_data(e));
+  uint8_t screen = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+  if (screen_available(screen)) jump_to_screen(screen); // no Home Assistant screen with alarms only
 }
 
 // A tap on the big caller ID hides it.
@@ -417,7 +453,7 @@ static void slot_play_pause_cb(lv_event_t *e)
 void home_slot_cards_clickable()
 {
   struct { lv_obj_t *card; uint8_t screen; } cards[] = {
-      {home_media_card, JF_SCREEN_INDEX}, {home_call_card, PHONE_SCREEN_INDEX}, {home_print_card, 1}, {home_px_card, 3}};
+      {home_media_card, JF_SCREEN_INDEX}, {home_call_card, PHONE_SCREEN_INDEX}, {home_print_card, 1}, {home_px_card, 3}, {home_al_card, HA_SCREEN_INDEX}};
   for (auto &c : cards)
   {
     lv_obj_add_flag(c.card, LV_OBJ_FLAG_CLICKABLE);

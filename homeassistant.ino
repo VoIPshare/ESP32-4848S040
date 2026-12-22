@@ -27,6 +27,7 @@
 #define HA_FETCH_VISIBLE_MS (10UL * 1000UL)  // REST fallback, while the screen shows
 #define HA_FETCH_HIDDEN_MS (5UL * 60UL * 1000UL)
 #define HA_ALARM_POLL_MS (30UL * 1000UL)     // REST fallback for alarm entities
+#define HA_ALARM_LOST_MS (5UL * 60UL * 1000UL) // not watched for this long: say so on Home
 #define HA_WS_PING_MS (30UL * 1000UL)
 #define HA_WS_SILENT_MS (75UL * 1000UL)      // nothing heard for this long: reconnect
 #define HA_WS_BACKOFF_MIN_MS (5UL * 1000UL)
@@ -157,6 +158,7 @@ static int ha_request(const char *path, const char *body, String *out)
   WiFiClient plain;
   WiFiClientSecure secure;
   if (https) secure.setInsecure();
+  net_request_prepare(secure);
   HTTPClient http;
   http.setTimeout(8000);
   if (!http.begin(https ? (WiFiClient &)secure : plain, url)) return -1;
@@ -337,6 +339,7 @@ static bool ha_ws_connect()
     return false;
   }
   Client &c = ha_ws_client();
+  net_request_prepare(ha_ws_tls);
   bool ok;
   if (ha_ws_is_tls)
   {
@@ -496,6 +499,8 @@ static void ha_ws_handle(char *msg, size_t len)
       const char *id = r | "";
       for (int i = 0; i < ha_count; i++)
         if (!strcmp(ha[i].id, id)) { ha[i].ok = false; strlcpy(ha[i].state, "removed", sizeof(ha[i].state)); }
+      for (int i = 0; i < ha_alarm_count; i++)
+        if (!strcmp(ha_alarm[i].id, id)) ha_alarm[i].ok = false; // ha_alarms_watch() reports it
     }
     data_unlock();
     ha_fetched = true;
@@ -659,6 +664,45 @@ const char *ha_link_mode()
   if (ha_ws_live) return "live";
   if (ha_ws_unsupported) return "polling (HA too old for live)";
   return ha_ws_error[0] ? "polling" : "connecting";
+}
+
+// ---------- Alarm sensors not being watched ----------
+// An alarm entity that can't raise its alarm - Home Assistant unreachable or
+// refusing the token, the entity unavailable (a dead battery) or not found -
+// is reported on Home after HA_ALARM_LOST_MS (a restart of HA takes less).
+
+static volatile int ha_alarms_lost = 0; // also read by the setup page
+
+// LVGL thread, from weather_slot_tick(). Returns how many are lost; why gets
+// the reason, or the sensors' names.
+int ha_alarms_watch(char *why, size_t n)
+{
+  static uint32_t bad_since[HA_ALARM_MAX] = {}; // 0 = fine
+  why[0] = '\0';
+  if (!ha_link_configured() || !settings.ha_alarms[0]) return 0;
+  int lost = 0;
+  bool no_link = false, bad_token = false;
+  uint32_t now = millis();
+  data_lock();
+  if (!ha_alarm_count) ha_parse_entities(); // no Wi-Fi since the start
+  for (int i = 0; i < ha_alarm_count; i++)
+  {
+    HaEntity &e = ha_alarm[i];
+    bool good = wifi_connected && e.ok && e.raw[0] && strcmp(e.raw, "unavailable") && strcmp(e.raw, "unknown");
+    if (good) { bad_since[i] = 0; continue; }
+    if (!bad_since[i]) bad_since[i] = now ? now : 1;
+    if (now - bad_since[i] < HA_ALARM_LOST_MS) continue;
+    lost++;
+    if (!strcmp(e.state, "bad token")) bad_token = true;
+    else if (!wifi_connected || (!e.ok && !ha_ws_live && strcmp(e.state, "not found"))) no_link = true;
+    if (why[0]) strlcat(why, ", ", n);
+    strlcat(why, e.name[0] ? e.name : e.id, n);
+  }
+  data_unlock();
+  if (no_link) strlcpy(why, tr(S_HA_NO_LINK), n);
+  else if (bad_token) strlcpy(why, tr(S_HA_BAD_TOKEN), n);
+  ha_alarms_lost = lost;
+  return lost;
 }
 
 int ha_alarms_active(int *total)

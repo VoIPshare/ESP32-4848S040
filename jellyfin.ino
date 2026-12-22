@@ -185,6 +185,7 @@ static int jf_request(const char *path, bool post, JsonDocument *doc, JsonDocume
   WiFiClient plain;
   WiFiClientSecure secure;
   if (https) secure.setInsecure();
+  net_request_prepare(secure);
   HTTPClient http;
   http.setTimeout(6000);
   // GETs as HTTP/1.0: no chunked encoding, so the answer can be parsed as a
