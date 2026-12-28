@@ -6,7 +6,7 @@
 
 // Shown in the Serial log at boot; .github/workflows/compile.yml tags each
 // release with it, so bump it with every firmware change.
-#define FW_VERSION "3.72"
+#define FW_VERSION "3.73"
 
 // The ESP32-4848S040's RGB panel driver and PSRAM layout only exist on the
 // ESP32-S3: fail early with a clear message instead of deep in Arduino_GFX.
@@ -1103,6 +1103,10 @@ static char ap_password[9] = "";
 static Preferences prefs;
 static volatile bool wifi_got_ip = false;
 static bool wifi_connected = false;
+// A tap network_task carries out (toggle, player control, call back) is
+// dropped when it couldn't get to it for this long: better nothing than a
+// light switching by itself later.
+#define TAP_EXPIRE_MS (15UL * 1000UL)
 static uint32_t wifi_last_attempt_ms = 0; // connect_saved_wifi()/wifi_reconnect_maintain()
 // Outage timing for the Settings info line (set in on_wifi_event()):
 // down-since while offline (0 = since boot), plus the last outage's length
@@ -4465,6 +4469,7 @@ void network_task(void *param)
         MDNS.addService("http", "tcp", 80);
         mdns_started = true;
       }
+      ha_wifi_back(); // first: its alarm sensors matter more than the rest
       last_clock_sync_ms = millis();
       sync_clock_ntp();
       // Diagnostic: every WiFiClientSecure handshake below needs a sizeable
@@ -4476,9 +4481,7 @@ void network_task(void *param)
       // exhaustion, not a Proxmox/Bambu/script config problem.
       Serial.printf("[Heap] free=%lu  largest_block=%lu  min_free_ever=%lu\n",
                      (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)ESP.getMinFreeHeap());
-      fetch_weather();
-      proxmox_fetch();
-      direct_fetch_all();
+      refetch_all(); // one per pass, below
     }
     // Retry every 15s until the first sync succeeds (e.g. NTP wasn't
     // reachable yet right after boot); once synced, settle into the normal
@@ -4489,9 +4492,12 @@ void network_task(void *param)
       last_clock_sync_ms = millis();
       sync_clock_ntp();
     }
-    if (wifi_connected && millis() - last_weather_fetch_ms > WEATHER_FETCH_INTERVAL_MS) fetch_weather();
-    if (wifi_connected) direct_fetch_maintain();
-    if (wifi_connected && millis() - last_proxmox_fetch_ms > PROXMOX_FETCH_INTERVAL_MS) proxmox_fetch();
+    if (wifi_connected && !refetch_step())
+    {
+      if (millis() - last_weather_fetch_ms > WEATHER_FETCH_INTERVAL_MS) fetch_weather();
+      direct_fetch_maintain();
+      if (millis() - last_proxmox_fetch_ms > PROXMOX_FETCH_INTERVAL_MS) proxmox_fetch();
+    }
     if (millis() - last_wifi_signal_sample_ms > WIFI_SIGNAL_SAMPLE_INTERVAL_MS) wifi_signal_sample();
     wifi_reconnect_maintain();
     bambu_mqtt_maintain();

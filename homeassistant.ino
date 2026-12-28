@@ -42,6 +42,8 @@ static int ha_alarm_count = 0;
 static bool ha_fetched = false;
 static volatile bool ha_ui_refresh = false;
 static volatile int ha_toggle_index = -1; // set by a tap, done by network_task
+static volatile uint32_t ha_toggle_ms = 0; // when (TAP_EXPIRE_MS)
+static bool ha_rest_down = false;          // the last REST poll couldn't connect
 static uint32_t last_ha_fetch_ms = 0;
 static uint32_t last_ha_alarm_poll_ms = 0;
 
@@ -170,8 +172,17 @@ static int ha_request(const char *path, const char *body, String *out)
   return code;
 }
 
-// One entity over REST into e (ha[] or ha_alarm[]).
-static void ha_fetch_one(HaEntity &e, bool alarm)
+// Under data_lock: a failed REST answer for e.
+static void ha_fetch_failed(HaEntity &e, int code)
+{
+  e.ok = false;
+  strlcpy(e.name, e.id, sizeof(e.name));
+  snprintf(e.state, sizeof(e.state), code == 401 ? "bad token" : code == 404 ? "not found" : "error %d", code);
+}
+
+// One entity over REST into e (ha[] or ha_alarm[]). Returns the HTTP code,
+// < 0 when HA didn't answer.
+static int ha_fetch_one(HaEntity &e, bool alarm)
 {
   char path[80];
   data_lock();
@@ -182,9 +193,9 @@ static void ha_fetch_one(HaEntity &e, bool alarm)
   JsonDocument doc;
   bool ok = code == 200 && !deserializeJson(doc, body);
   data_lock();
-  e.ok = ok;
   if (ok)
   {
+    e.ok = true;
     strlcpy(e.name, doc["attributes"]["friendly_name"] | e.id, sizeof(e.name));
     strlcpy(e.unit, doc["attributes"]["unit_of_measurement"] | "", sizeof(e.unit));
     strlcpy(e.dclass, doc["attributes"]["device_class"] | "", sizeof(e.dclass));
@@ -192,12 +203,25 @@ static void ha_fetch_one(HaEntity &e, bool alarm)
     ha_compose_state(e);
     if (alarm) ha_alarm_eval(e);
   }
-  else
-  {
-    strlcpy(e.name, e.id, sizeof(e.name));
-    snprintf(e.state, sizeof(e.state), code == 401 ? "bad token" : code == 404 ? "not found" : "error %d", code);
-  }
+  else ha_fetch_failed(e, code);
   data_unlock();
+  return code;
+}
+
+// The first n of arr[] over REST. Stops at the first one HA doesn't answer:
+// the others would each wait for the same timeout, holding up everything
+// else on network_task.
+static void ha_fetch_list(HaEntity *arr, int n, bool alarm)
+{
+  for (int i = 0; i < n; i++)
+  {
+    int code = ha_fetch_one(arr[i], alarm);
+    ha_rest_down = code < 0;
+    if (!ha_rest_down) continue;
+    data_lock();
+    while (++i < n) ha_fetch_failed(arr[i], code);
+    data_unlock();
+  }
 }
 
 static void ha_fetch_all()
@@ -207,7 +231,7 @@ static void ha_fetch_all()
   ha_parse_entities();
   int n = ha_count;
   data_unlock();
-  for (int i = 0; i < n; i++) ha_fetch_one(ha[i], false);
+  ha_fetch_list(ha, n, false);
   ha_fetched = true;
   ha_ui_refresh = true;
 }
@@ -219,7 +243,7 @@ static void ha_poll_alarms()
   ha_parse_entities();
   int n = ha_alarm_count;
   data_unlock();
-  for (int i = 0; i < n; i++) ha_fetch_one(ha_alarm[i], true);
+  ha_fetch_list(ha_alarm, n, true);
 }
 
 // ---------- Websocket (live) ----------
@@ -620,6 +644,25 @@ static bool ha_ws_call_toggle(const char *id)
 
 // ---------- Main entry ----------
 
+// network_task, when Wi-Fi (re)connects: goes live again right away instead of
+// waiting for the old connection to time out or for the next retry.
+void ha_wifi_back()
+{
+  if (!ha_link_configured()) return;
+  if (ha_ws_state != HWS_OFF) ha_ws_close("Wi-Fi reconnected");
+  ha_ws_backoff_ms = HA_WS_BACKOFF_MIN_MS;
+  ha_ws_next_try_ms = millis();
+  last_ha_fetch_ms = last_ha_alarm_poll_ms = 0; // if it can't: REST now
+  uint32_t t0 = millis();
+  while (!ha_ws_unsupported && !ha_ws_live && millis() - t0 < 5000)
+  {
+    ha_ws_maintain();
+    if (ha_ws_state == HWS_OFF) break; // refused or unreachable
+    delay(20);
+  }
+  if (!ha_ws_live) ha_maintain();
+}
+
 // network_task, every pass.
 void ha_maintain()
 {
@@ -631,6 +674,12 @@ void ha_maintain()
   if (t >= 0 && t < ha_count)
   {
     ha_toggle_index = -1;
+    if (millis() - ha_toggle_ms > TAP_EXPIRE_MS)
+    {
+      Serial.println("[HA] toggle dropped: too long ago");
+      ha_ui_refresh = true; // the tile's state back instead of "..."
+      return;
+    }
     char id[48];
     data_lock();
     strlcpy(id, ha[t].id, sizeof(id));
@@ -653,6 +702,7 @@ void ha_maintain()
   if (settings.ha_entities[0])
   {
     uint32_t every = (current_screen == HA_SCREEN_INDEX && !in_subscreen) ? HA_FETCH_VISIBLE_MS : HA_FETCH_HIDDEN_MS;
+    if (ha_rest_down) every = max(every, HA_ALARM_POLL_MS); // each try holds up network_task for seconds
     if (last_ha_fetch_ms == 0 || millis() - last_ha_fetch_ms > every) ha_fetch_all();
   }
   if (settings.ha_alarms[0] && (last_ha_alarm_poll_ms == 0 || millis() - last_ha_alarm_poll_ms > HA_ALARM_POLL_MS)) ha_poll_alarms();
@@ -758,7 +808,9 @@ void ha_tile_clicked_cb(lv_event_t *e)
 {
   int i = (int)(intptr_t)lv_event_get_user_data(e);
   if (i >= ha_count || !ha_toggleable(ha[i].id)) return;
+  if (!wifi_connected) return;
   lv_label_set_text(ha_tile_state[i], "...");
+  ha_toggle_ms = millis();
   ha_toggle_index = i;
 }
 

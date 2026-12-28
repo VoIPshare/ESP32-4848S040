@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <new>
 #include "esp_task_wdt.h"
+#include "esp_heap_caps.h"
 
 #define DF_USER_AGENT "Mozilla/5.0 (ESP32 Dashboard)"
 
@@ -448,10 +449,11 @@ bool df_fetch_makerworld_profile(const char *uid, DfMakerWorldProfile *out)
 
 // ----------------------- Calendar (.ics) -----------------------
 
-#define ICS_MAX_EXDATES 16
 #define ICS_MAX_BYDAY 7
 #define ICS_MAX_STEPS 1500           // safety limit per recurring event
 #define ICS_LOOKAHEAD_S (7 * 86400)  // upcoming events and flights: up to a week ahead
+#define ICS_SKIP_KEEP_S (400 * 86400L) // deleted / moved occurrences older than this can't still be running
+#define ICS_LINE_MAX 4096            // unfolded; a long EXDATE list comes as one line
 
 struct IcsEvent
 {
@@ -471,8 +473,40 @@ struct IcsEvent
   int8_t by_day_wd[ICS_MAX_BYDAY]; // 0 = Monday ... 6 = Sunday
   int8_t by_day_n[ICS_MAX_BYDAY];  // 0 = every, 2 = second, -1 = last (MONTHLY only)
 
-  time_t exdates[ICS_MAX_EXDATES];
-  int exdate_count;
+  uint64_t uid;         // hash of the UID (never 0 once read)
+  time_t recurrence_id; // set: replaces that occurrence of the series with the same UID
+};
+
+// An occurrence of a recurring event that isn't shown where the rule puts it:
+// deleted (EXDATE), or moved / changed / cancelled on its own (another VEVENT
+// with the same UID and a RECURRENCE-ID).
+struct IcsSkip
+{
+  uint64_t uid;
+  time_t at;
+};
+
+// Grows in PSRAM. push() returns false when there's no memory.
+template <typename T>
+struct IcsList
+{
+  T *items = nullptr;
+  int count = 0, cap = 0;
+
+  ~IcsList() { free(items); }
+  bool push(const T &item)
+  {
+    if (count == cap)
+    {
+      int n = cap ? cap * 2 : 32;
+      T *p = (T *)heap_caps_realloc(items, n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!p) return false;
+      items = p;
+      cap = n;
+    }
+    items[count++] = item;
+    return true;
+  }
 };
 
 struct IcsWindow
@@ -484,7 +518,21 @@ struct IcsWindow
   time_t month_end;
   CalendarData *out;
   uint8_t feed; // the feed being read - kept on every event it adds
+  const IcsList<IcsSkip> *skips; // that feed's
 };
+
+// FNV-1a; 0 is kept for "none".
+static uint64_t ics_hash(const char *s)
+{
+  uint64_t h = 14695981039346656037ULL;
+  for (; *s; s++) h = (h ^ (uint8_t)*s) * 1099511628211ULL;
+  return h ? h : 1;
+}
+
+static void ics_skip_add(IcsList<IcsSkip> &skips, const IcsWindow &w, uint64_t uid, time_t at)
+{
+  if (at >= w.from - ICS_SKIP_KEEP_S && at < w.to) skips.push({uid, at});
+}
 
 // Parses "20261010", "20261010T140000" (local / TZID) or "20261010T140000Z" (UTC).
 static time_t parse_ics_value(const char *v, bool *all_day)
@@ -655,8 +703,9 @@ static bool emit_occurrence(const IcsEvent &ev, IcsWindow &w, time_t s)
   time_t e = s + dur;
   if (e <= w.from && !(dur == 0 && s >= w.from)) return true;
 
-  for (int i = 0; i < ev.exdate_count; i++)
-    if (ev.exdates[i] == s) return true;
+  if (ev.freq)
+    for (int i = 0; i < w.skips->count; i++)
+      if (w.skips->items[i].at == s && w.skips->items[i].uid == ev.uid) return true;
 
   if (e > w.now && s < w.now + ICS_LOOKAHEAD_S) add_upcoming(w.out, ev, s, e, w.feed);
   if (s < w.month_end && (e > w.month_start || (dur == 0 && s >= w.month_start))) add_to_month(w, ev, s, e > s ? e : s + 1);
@@ -892,13 +941,22 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
   IcsLineReader *reader = new (std::nothrow) IcsLineReader(http.getStreamPtr());
   if (!reader) { http.end(); return false; }
 
-  static char line[640];
+  static char *line = nullptr;
+  if (!line) line = (char *)heap_caps_malloc(ICS_LINE_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!line) { delete reader; http.end(); return false; }
   static IcsEvent ev;
+  // Recurring events wait for the end of the feed: what replaces one of their
+  // occurrences can come before or after them.
+  IcsList<IcsEvent> series;
+  IcsList<IcsSkip> skips;
+  w.skips = &skips;
+  int first_skip = 0; // this event's EXDATEs start here (its UID may come after them)
+  int nested = 0;     // inside a VALARM, which has its own SUMMARY and UID
   bool in_event = false;
   int events_seen = 0;
   unsigned long t0 = millis();
 
-  while (reader->next(line, sizeof(line)))
+  while (reader->next(line, ICS_LINE_MAX))
   {
     if (!in_event)
     {
@@ -907,7 +965,16 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
         memset(&ev, 0, sizeof(ev));
         ev.interval = 1;
         in_event = true;
+        nested = 0;
+        first_skip = skips.count;
       }
+      continue;
+    }
+
+    if (!strncmp(line, "BEGIN:", 6)) { nested++; continue; }
+    if (nested)
+    {
+      if (!strncmp(line, "END:", 4)) nested--;
       continue;
     }
 
@@ -916,7 +983,10 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
       in_event = false;
       events_seen++;
       if (!ev.has_end) ev.end = ev.all_day ? ev.start + 86400 : ev.start;
-      expand_event(ev, w);
+      if (!ev.uid) ev.uid = events_seen; // no UID: at least not another event's
+      for (int i = first_skip; i < skips.count; i++) skips.items[i].uid = ev.uid;
+      if (ev.recurrence_id && !ev.freq) ics_skip_add(skips, w, ev.uid, ev.recurrence_id);
+      if (!ev.freq || !series.push(ev)) expand_event(ev, w); // no memory: right away
       continue;
     }
 
@@ -947,8 +1017,16 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
     else if (!strncmp(name, "EXDATE", 6))
     {
       char *save = nullptr;
-      for (char *v = strtok_r(value, ",", &save); v && ev.exdate_count < ICS_MAX_EXDATES; v = strtok_r(nullptr, ",", &save))
-        ev.exdates[ev.exdate_count++] = parse_ics_value(v, nullptr);
+      for (char *v = strtok_r(value, ",", &save); v; v = strtok_r(nullptr, ",", &save))
+        ics_skip_add(skips, w, 0, parse_ics_value(v, nullptr)); // the UID is filled in at END:VEVENT
+    }
+    else if (!strcmp(name, "UID"))
+    {
+      ev.uid = ics_hash(value);
+    }
+    else if (!strncmp(name, "RECURRENCE-ID", 13))
+    {
+      ev.recurrence_id = parse_ics_value(value, nullptr);
     }
     else if (!strcmp(name, "STATUS"))
     {
@@ -957,6 +1035,8 @@ static bool read_ics_feed(const char *url, IcsWindow &w)
   }
   delete reader;
   http.end();
+  for (int i = 0; i < series.count; i++) expand_event(series.items[i], w);
+  w.skips = nullptr;
 
   Serial.printf("[ICS] %d events parsed in %lu ms\n", events_seen, millis() - t0);
   return true;

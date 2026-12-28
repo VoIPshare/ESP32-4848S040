@@ -81,7 +81,10 @@ struct CallLogEntry
 };
 static CallLogEntry call_log[CALL_LOG_MAX];
 static int call_log_count = 0;
-static volatile int ami_callback_req = -1; // index into call_log, set by a tap
+// Call back: the number on the tapped row (not the row: a new call moves them
+// all down one), "" = none. Under data_lock().
+static char ami_callback_num[32] = "";
+static uint32_t ami_callback_ms = 0; // when (TAP_EXPIRE_MS)
 
 // Voicemail (under data_lock()).
 #define VM_MAX_BOXES 6
@@ -553,14 +556,11 @@ static void ami_connect()
   ami_last_rx_ms = ami_last_ping_ms = millis();
 }
 
-// Rings the first watched extension, then dials call_log[i]'s number.
-static void ami_call_back(int i)
+// Rings the first watched extension, then dials number.
+static void ami_call_back(const char *number)
 {
-  char ext[32], number[32];
+  char ext[32];
   ami_callback_ext(ext, sizeof(ext));
-  data_lock();
-  strlcpy(number, i < call_log_count ? call_log[i].number : "", sizeof(number));
-  data_unlock();
   if (!ext[0] || !number[0]) return;
   const char *ctx = settings.ami_context[0] ? settings.ami_context : "from-internal";
   ami.printf("Action: Originate\r\nActionID: cb\r\nChannel: Local/%s@%s\r\nContext: %s\r\nExten: %s\r\nPriority: 1\r\n"
@@ -600,11 +600,16 @@ void ami_maintain()
     else if (ami_line_len < (int)sizeof(ami_line) - 1) ami_line[ami_line_len++] = c;
   }
   if (!ami.connected()) return;
-  int cb = ami_callback_req;
-  if (cb >= 0)
+  if (ami_logged_in)
   {
-    ami_callback_req = -1;
-    if (ami_logged_in) ami_call_back(cb);
+    char number[sizeof(ami_callback_num)];
+    data_lock();
+    strlcpy(number, ami_callback_num, sizeof(number));
+    ami_callback_num[0] = '\0';
+    bool stale = millis() - ami_callback_ms > TAP_EXPIRE_MS;
+    data_unlock();
+    if (number[0] && stale) ami_set_note("Call back dropped - try again");
+    else if (number[0]) ami_call_back(number);
   }
   if (millis() - ami_last_rx_ms > AMI_SILENT_MS)
   {
@@ -651,6 +656,7 @@ static lv_obj_t *phone_empty_lab = NULL;
 static lv_obj_t *phone_row[CALL_LOG_MAX], *phone_row_time[CALL_LOG_MAX], *phone_row_who[CALL_LOG_MAX],
     *phone_row_num[CALL_LOG_MAX], *phone_row_status[CALL_LOG_MAX], *phone_row_btn[CALL_LOG_MAX];
 static bool phone_note_shown = false;
+static char phone_row_dial[CALL_LOG_MAX][32]; // the number each row shows, as it came (LVGL thread)
 
 // "14:32" today, "12/10 14:32" (day/month) before.
 static void phone_format_when(time_t when, char *buf, size_t n)
@@ -720,6 +726,7 @@ void phone_apply_to_ui()
     phone_format_when(c.when, when, sizeof(when));
     lv_label_set_text(phone_row_time[i], when);
     // The name on top and the number under it, or just the number, centered.
+    strlcpy(phone_row_dial[i], c.number, sizeof(phone_row_dial[i]));
     char num[40];
     format_phone(c.number, num, sizeof(num));
     bool named = c.name[0] && strcmp(c.name, c.number);
@@ -741,7 +748,16 @@ void phone_apply_to_ui()
 
 static void phone_callback_cb(lv_event_t *e)
 {
-  ami_callback_req = (int)(intptr_t)lv_event_get_user_data(e);
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (!wifi_connected || ami_status != AMI_ST_ONLINE)
+  {
+    ami_set_note("Can't call back - not connected to Asterisk");
+    return;
+  }
+  data_lock();
+  strlcpy(ami_callback_num, phone_row_dial[i], sizeof(ami_callback_num));
+  ami_callback_ms = millis();
+  data_unlock();
 }
 
 // Drops the call-back note once it's been up for AMI_NOTE_MS.

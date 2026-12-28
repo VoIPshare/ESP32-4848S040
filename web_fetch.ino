@@ -322,15 +322,23 @@ bool flight_maintain()
   return due || weather_due;
 }
 
-// Everything at once - right after Wi-Fi connects. MakerWorld goes last
-// since it's by far the slowest download.
-void direct_fetch_all()
+// Everything again - right after Wi-Fi connects. One per network_task pass, so
+// Home Assistant's alarms, /notify and calls don't wait for all of them (each
+// one runs into its timeout when the router is back but the internet isn't).
+// MakerWorld goes last since it's by far the slowest download.
+static void (*const REFETCH[])() = {fetch_weather, proxmox_fetch, fetch_stocks, fetch_calendar, fetch_tracking,
+                                    [] { flight_maintain(); }, fetch_makerworld};
+#define REFETCH_COUNT (sizeof(REFETCH) / sizeof(REFETCH[0]))
+static uint8_t refetch_next = REFETCH_COUNT; // REFETCH_COUNT: done
+
+void refetch_all() { refetch_next = 0; }
+
+// Runs the next one; false when there's none left.
+bool refetch_step()
 {
-  fetch_stocks();
-  fetch_calendar();
-  fetch_tracking();
-  flight_maintain();
-  fetch_makerworld();
+  if (refetch_next >= REFETCH_COUNT) return false;
+  REFETCH[refetch_next++]();
+  return true;
 }
 
 // Called on every network_task pass while connected. Runs at most one

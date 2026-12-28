@@ -46,6 +46,7 @@ static volatile bool jf_ui_refresh = false;
 static uint32_t last_jf_fetch_ms = 0, last_jf_counts_ms = 0;
 static volatile int jf_cmd_session = -1; // set by a control tap, done by network_task
 static const char *volatile jf_cmd = NULL;
+static volatile uint32_t jf_cmd_tap_ms = 0; // when (TAP_EXPIRE_MS)
 // Last command's answer (204 = done), shown on the screen for JF_CMD_NOTE_MS.
 #define JF_CMD_NOTE_MS (10UL * 1000UL)
 static int jf_cmd_code = 0;
@@ -310,6 +311,12 @@ void jf_maintain()
   if (i >= 0 && cmd)
   {
     jf_cmd_session = -1;
+    if (millis() - jf_cmd_tap_ms > TAP_EXPIRE_MS)
+    {
+      Serial.printf("[Jellyfin] %s dropped: too long ago\n", cmd);
+      jf_ui_refresh = true; // the button back instead of "..."
+      return;
+    }
     char path[96], who[64];
     data_lock();
     snprintf(path, sizeof(path), "/Sessions/%s/Playing/%s", i < jf.count ? jf.s[i].id : "-", cmd);
@@ -400,7 +407,9 @@ void jf_apply_to_ui()
 // Play/pause of the first stream (Home's card).
 void jf_play_pause_first()
 {
+  if (!wifi_connected) return;
   jf_cmd = "PlayPause";
+  jf_cmd_tap_ms = millis();
   jf_cmd_session = 0;
 }
 
@@ -409,7 +418,9 @@ static void jf_ctrl_cb(lv_event_t *e)
 {
   static const char *const CMD[] = {"PreviousTrack", "PlayPause", "NextTrack", "Stop"};
   int v = (int)(intptr_t)lv_event_get_user_data(e);
+  if (!wifi_connected) return;
   jf_cmd = CMD[v % 4];
+  jf_cmd_tap_ms = millis();
   jf_cmd_session = v / 4;
   if (jf_status_lab)
   {

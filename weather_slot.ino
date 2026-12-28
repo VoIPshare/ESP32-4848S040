@@ -443,6 +443,7 @@ static void slot_call_dismiss_cb(lv_event_t *e)
 
 static void slot_play_pause_cb(lv_event_t *e)
 {
+  if (!wifi_connected) return;
   lv_label_set_text(home_media_btn_lab, "...");
   jf_play_pause_first();
 }
